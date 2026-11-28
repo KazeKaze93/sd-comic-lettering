@@ -467,7 +467,7 @@ Your own `.ttf` / `.otf` files go into `fonts/`: they are listed first and are g
 
 ## Limits
 
-- **What counts as a bubble.** A flat white, gray or lightly tinted (cream, beige) fill enclosed by a dark outline, or a flat near-black fill enclosed by a bright outline, with a smooth, nearly convex shape. Spiky or cloud-shaped bubbles, bubbles without an outline, translucent or gradient bubbles and rectangular caption boxes are not found. Use a ready-made bubble or a painted area for those.
+- **What counts as a bubble.** A flat white, gray or lightly tinted (cream, beige) fill enclosed by a dark outline, or a flat near-black fill enclosed by a bright outline, with a smooth, nearly convex shape. Bubbles with spikes (a shout) or scallops (a cloud) are found too, when the fill is clean and white or gray and the outline closed. Bubbles without an outline, translucent or gradient bubbles, small spiky ones and rectangular caption boxes are not found. Use a ready-made bubble or a painted area for those.
 - **False finds.** Anything that looks the same gets lettered too, such as a blank sheet of paper on a wall. The badges on the image number what was found: use an empty line to leave a number empty.
 - **Narrow bubbles.** A narrow bubble cannot hold a long word at a readable size. Such text goes to the caption.
 - **Crowded images.** When a character fills most of the frame there may be no free place. A drawn bubble is then tried tall and narrow, then shrunk, and put where it covers the least, keeping off heads and bubbles first. The head is taken to be the top quarter of a character, so this fails for a character lying down or upside down.
