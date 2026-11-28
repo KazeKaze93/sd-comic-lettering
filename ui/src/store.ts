@@ -32,7 +32,7 @@ interface State {
   brush: number
   region: string | null
   /** The template the bubble tool puts down next, and how its bubble is painted. */
-  stamp: { shape: BubbleTemplate['shape']; tail: BubbleTemplate['tail']; fill: 'light' | 'dark' | 'black' }
+  stamp: { shape: BubbleTemplate['shape']; tail: BubbleTemplate['tail']; fill: Exclude<Region['fill'], 'none'> }
   /** What a new area drawn with the brush is for, and, for a censor, how it covers the art. */
   paint: { kind: RegionKind; look: RegionLook }
   /** Counts every render that has come to an end, changed or not: what a gesture showed meanwhile can go. */

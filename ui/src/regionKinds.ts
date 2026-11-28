@@ -29,6 +29,7 @@ export const LOOKS: Partial<Record<RegionKind, { value: RegionLook; label: strin
   lines: [
     { value: 'focus', label: 'Focus' },
     { value: 'speed', label: 'Speed' },
+    { value: 'tremor', label: 'Tremor' },
   ],
   frame: [
     { value: 'border', label: 'Border' },
@@ -50,6 +51,6 @@ export const inked = (kind: RegionKind) => kind === 'mark' || kind === 'tone' ||
 export const STRENGTH: Partial<Record<RegionKind, { label: string; hint: string }>> = {
   censor: { label: 'Strength, %', hint: 'How coarse the mosaic is, or how far the blur reaches' },
   tone: { label: 'Dot size, %', hint: 'How coarse the tone is' },
-  lines: { label: 'Density, %', hint: 'How many lines there are' },
+  lines: { label: 'Density, %', hint: 'How many lines there are; for a tremor, how many run beside the stroke' },
   frame: { label: 'Border width, %', hint: 'How thick the border is' },
 }

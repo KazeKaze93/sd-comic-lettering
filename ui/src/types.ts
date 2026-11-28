@@ -54,7 +54,7 @@ export type RegionKind = 'text' | 'sfx' | 'keepout' | 'censor' | 'mark' | 'tone'
 export type CensorLook = 'bar' | 'white' | 'mosaic' | 'blur'
 
 /** How a painted area looks: a cover, a tone, lines or a frame. Each kind has its own. */
-export type RegionLook = CensorLook | 'dots' | 'hatch' | 'cross' | 'fade' | 'focus' | 'speed' | 'border' | 'double' | 'dark'
+export type RegionLook = CensorLook | 'dots' | 'hatch' | 'cross' | 'fade' | 'focus' | 'speed' | 'tremor' | 'border' | 'double' | 'dark'
 
 /** An area drawn on the image: text or an effect is fitted into it, everything keeps out of it, it is
  * covered (censor), or one mark stands in it. */
@@ -63,7 +63,7 @@ export interface Region {
   kind: RegionKind
   shapes: Shape[]
   text: string
-  fill: 'none' | 'light' | 'dark' | 'black'
+  fill: 'none' | 'light' | 'dark' | 'black' | 'gray' | 'blue' | 'soft'
   /** Tilt in degrees, counter-clockwise; an effect is tilted at random while this is not set. */
   rotation?: number
   /** How large the text or effect is against what the area would give it; 1 when not set. */
@@ -82,7 +82,7 @@ export interface Region {
 
 export type Tool = 'off' | 'bubble' | 'brush' | 'eraser'
 
-export type BubbleShape = 'oval' | 'box' | 'cloud' | 'burst' | 'thought' | 'wavy' | 'jagged' | 'drip' | 'torn'
+export type BubbleShape = 'oval' | 'box' | 'cloud' | 'burst' | 'thought' | 'wavy' | 'jagged' | 'drip' | 'torn' | 'message' | 'soft'
 export type BubbleTail = 'none' | 'down-left' | 'down' | 'down-right' | 'left' | 'right' | 'up-left' | 'up' | 'up-right'
 
 /** A bubble put on the image from a template: its outline is worked out from these. */

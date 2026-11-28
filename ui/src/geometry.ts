@@ -88,9 +88,9 @@ export function bubbleShapes(template: BubbleTemplate): Shape[] {
         body.push(point(ax + (bx - ax) * t + nx * push, ay + (by - ay) * t + ny * push))
       }
     }
-  } else if (template.shape === 'box') {
-    // A box with rounded corners.
-    const r = 0.22 * Math.min(rx, ry)
+  } else if (template.shape === 'box' || template.shape === 'message') {
+    // A box with rounded corners; a phone message's are rounder.
+    const r = (template.shape === 'message' ? 0.8 : 0.22) * Math.min(rx, ry)
     body = []
     const corners: [number, number, number][] = [
       [x1 - r, y0 + r, -90],
@@ -131,7 +131,15 @@ export function bubbleShapes(template: BubbleTemplate): Shape[] {
       shapes.push({ type: 'polygon', points: dripPoints })
     }
   }
-  if (template.tail !== 'none') {
+  if (template.shape === 'message' && template.tail !== 'none') {
+    // A phone message has a hook at its lower corner, on the side the tail points to.
+    const side = template.tail.endsWith('left') || template.tail === 'left' ? -1 : 1
+    const r = 0.8 * Math.min(rx, ry)
+    shapes.push({
+      type: 'polygon',
+      points: [point(cx + side * (rx - 0.9 * r), y1 - 0.6 * r), point(cx + side * (rx + 0.45 * r), y1 + 0.3 * r), point(cx + side * (rx - 2 * r), y1)],
+    })
+  } else if (template.tail !== 'none' && template.shape !== 'soft') {
     const angle = (TAIL_ANGLES[template.tail] * Math.PI) / 180
     const at = (far: number, turn: number) => point(cx + rx * far * Math.cos(angle + turn), cy + ry * far * Math.sin(angle + turn))
     if (template.shape === 'thought') {
@@ -234,5 +242,5 @@ export function placeHandles(args: {
   return { knob, corner }
 }
 
-export const BUBBLE_SHAPES: BubbleShape[] = ['oval', 'box', 'torn', 'cloud', 'burst', 'thought', 'wavy', 'jagged', 'drip']
+export const BUBBLE_SHAPES: BubbleShape[] = ['oval', 'box', 'torn', 'message', 'soft', 'cloud', 'burst', 'thought', 'wavy', 'jagged', 'drip']
 export const BUBBLE_TAILS: BubbleTail[] = ['none', 'down-left', 'down', 'down-right', 'left', 'right', 'up-left', 'up', 'up-right']

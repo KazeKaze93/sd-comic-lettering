@@ -91,7 +91,23 @@ const FILLS: { value: Region['fill']; label: string }[] = [
   { value: 'light', label: 'Light bubble' },
   { value: 'dark', label: 'Dark bubble' },
   { value: 'black', label: 'Black' },
+  { value: 'gray', label: 'Gray message' },
+  { value: 'blue', label: 'Blue message' },
+  { value: 'soft', label: 'Soft patch' },
 ]
+const FILL_LABELS = FILLS.map((entry) => entry.label)
+
+/** What the area's text sits on, from a list: there are too many to lay out in a row. */
+function FillSelect({ value, onChange }: { value: Region['fill']; onChange: (fill: Region['fill']) => void }) {
+  return (
+    <Select
+      ariaLabel="What the text sits on"
+      value={FILLS.find((entry) => entry.value === value)?.label ?? FILL_LABELS[0]}
+      options={FILL_LABELS}
+      onChange={(label) => onChange(FILLS.find((entry) => entry.label === label)?.value ?? value)}
+    />
+  )
+}
 
 const kindLabel = (kind: RegionKind) => KINDS.find((entry) => entry.value === kind)?.label ?? kind
 const KIND_LABELS = KINDS.map((entry) => entry.label)
@@ -156,7 +172,7 @@ function AreasPanel() {
           <ShapeSelect value={stamp.shape} onChange={(shape) => setStamp({ shape })} />
           <div className="grid grid-cols-2 gap-2">
             <Select label="Tail" value={stamp.tail} options={BUBBLE_TAILS} onChange={(tail) => setStamp({ tail: tail as BubbleTail })} />
-            <Select label="Bubble color" value={stamp.fill} options={['light', 'dark', 'black']} onChange={(fill) => setStamp({ fill: fill as 'light' | 'dark' | 'black' })} />
+            <Select label="Bubble color" value={stamp.fill} options={['light', 'dark', 'black', 'gray', 'blue', 'soft']} onChange={(fill) => setStamp({ fill: fill as Exclude<Region['fill'], 'none'> })} />
           </div>
         </>
       )}
@@ -270,7 +286,7 @@ function AreasPanel() {
                 <Select label="Tail" value={region.template.tail} options={BUBBLE_TAILS} onChange={(tail) => reshape(region.id, { tail: tail as BubbleTail })} />
               </>
             )}
-            {region.kind === 'text' && <Segmented value={region.fill} options={FILLS} onChange={(fill) => changeRegion(region.id, { fill })} />}
+            {region.kind === 'text' && <FillSelect value={region.fill} onChange={(fill) => changeRegion(region.id, { fill })} />}
             {(region.kind === 'text' || region.kind === 'sfx') && region.shapes.some((shape) => shape.type === 'stroke') && (
               <Toggle checked={region.follow === true} onChange={(follow) => changeRegion(region.id, { follow })} label="Write along the brush stroke" />
             )}
