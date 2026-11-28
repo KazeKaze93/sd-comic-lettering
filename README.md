@@ -221,7 +221,7 @@ Every text field has a bar on top.
 
 ![The marks of a text field, with every mark shown](docs/images/marks.png)
 
-Comic fonts have no hearts or stars, so marks are drawn as shapes, in the colors of the text they stand in. The buttons show the shapes that will be drawn. Typing the character works as well as pressing its button: `♥` (or `<3`) `♡` `💕` `💔` `💋` `★` `☆` `✦` `✨` `💥` `💢` `⚡` `🔥` `💧` `💦` `♨` `💨` `〃` `〰` `🌀` `💤` `♪` `♫` `✿` `🌙` `☀` `♂` `♀` `✖` `○` `→` `←` `↑` `↓` `♦` `♠` `♣`.
+Comic fonts have no hearts or stars, so marks are drawn as shapes, in the colors of the text they stand in. The buttons show the shapes that will be drawn. Typing the character works as well as pressing its button: `♥` (or `<3`) `♡` `💓` (a heart with hatching) `💕` `💔` `💋` `★` `☆` `✦` `✨` `💥` `💢` `⚡` `🔥` `💧` `💦` `♨` `💨` `〃` `〰` `🌀` `💤` `♪` `♫` `✿` `🌙` `☀` `♂` `♀` `✖` `○` `→` `←` `↑` `↓` `♦` `♠` `♣`.
 
 ## The look
 
@@ -314,7 +314,7 @@ With the Brush, paint the place where text should go; the same field opens besid
 
 ### Marks and covers
 
-With the brush in hand, the section first asks what the area will be: `Text`, `Effect`, `Mark`, `Censor`, `Tone`, `Lines`, `Window` or `Keep out`. Paint a bar over a detail to cover it, or paint a small blob where a mark goes (a drop of sweat, a pair of hearts, a flash) and pick the mark from the bar of marks in the field that opens: the mark takes the size and the place of what you painted, and `Size, %` and `Tilt, °` change it. Marks of every kind can also stand around a caption or an effect (`Marks around`), now with `tremble lines` and `speed lines`.
+With the brush in hand, the section first asks what the area will be: `Text`, `Effect`, `Mark`, `Censor`, `Tone`, `Lines`, `Window` or `Keep out`. Paint a bar over a detail to cover it, or paint a small blob where a mark goes (a drop of sweat, a pair of hearts, a flash) and pick the mark from the bar of marks in the field that opens: the mark takes the size and the place of what you painted, and `Size, %` and `Tilt, °` change it. Marks of every kind can also stand around a caption or an effect (`Marks around`), now with `tremble lines`, `speed lines` and `hatched hearts`.
 
 The marks the picker offers are in groups; `Faces and motion` holds the newest: a pair of heart eyes, rolled-up eyes, a tongue, drool, tremble lines, speed lines and a flash.
 
@@ -324,6 +324,10 @@ A cover, a tone, lines and a window are painted on the art under the lettering, 
 
 ![Covers, tones, lines and windows](docs/images/painted-areas.png)
 
+A shock halo round a head (`Lines`, `Halo`), ghost copies of something that moves (`Censor`, `Ghost`), an x-ray window (`Window`, `X-ray`), a glow behind an effect and a hatched heart:
+
+![Halo, ghost, x-ray, glow and a hatched heart](docs/images/signs.png)
+
 ### The picked area and the others
 
 Click an area with the Arrow, or click its row, to pick it. The field with its text opens on the image, with its own bar of marks; handles appear on the area; and its row in the section becomes a card with its settings.
@@ -332,10 +336,10 @@ Click an area with the Arrow, or click its row, to pick it. The field with its t
 |---|---|
 | `Text` / `Effect` / `Mark` / `Censor` / `Tone` / `Lines` / `Window` / `Keep out` | What the area is for, from a list. `Text`: the text is fitted in, as large as the shape allows. `Effect`: the text is one sound effect, sized to the area and put in its middle. `Mark`: one mark stands in the area, as large as it. `Censor`: the art under the area is covered. `Tone`: a screen tone lies on it. `Lines`: speed or focus lines. `Window`: a framed area, for an inset or a cutaway. `Keep out`: nothing the script places lands there; use it to protect a face or a detail. |
 | `Dots` / `Lines` / `Cross` / `Fade`, `Dot size, %`, `Angle, °` | For `Tone`: dots in rows, hatching, cross-hatching, or dots that grow along the angle; how coarse it is, and which way it runs. |
-| `Focus` / `Speed` / `Tremor`, `Density, %`, `Angle, °` | For `Lines`: rays that run in towards the middle of the area and leave it clear, streaks along an angle, or wavy broken lines that run beside a brush stroke (or a polygon's outline), as drawn along a body that shakes: paint a stroke along the contour. |
-| `Border` / `Double` / `Dark`, `Border width, %` | For `Window`: a thin border, two lines with white between, or the inside darkened with a light border. |
+| `Focus` / `Speed` / `Tremor` / `Halo`, `Density, %`, `Angle, °` | For `Lines`: rays that run in towards the middle of the area and leave it clear, streaks along an angle, or wavy broken lines that run beside a brush stroke (or a polygon's outline), as drawn along a body that shakes: paint a stroke along the contour. `Halo`: sharp spikes that stand out from the stroke on both sides, or from the outside of a polygon: the shock round a head. `Density, %` makes the spikes longer. |
+| `Border` / `Double` / `Dark` / `X-ray`, `Border width, %` | For `Window`: a thin border, two lines with white between, or the inside darkened with a light border. `X-ray`: what is under the window turned into a negative in blue (or in the `Color` you pick), with a light border: a cutaway. |
 | `Color` | For `Tone`, `Lines` and `Window`: the ink; `auto` is black. |
-| `Black` / `White` / `Mosaic` / `Blur`, `Strength, %` | For `Censor`: a flat bar, or a mosaic or a blur whose squares or reach grow with the strength. The cover lies on the art, under any lettering. |
+| `Black` / `White` / `Mosaic` / `Blur` / `Ghost`, `Strength, %` | For `Censor`: a flat bar, or a mosaic or a blur whose squares or reach grow with the strength. The cover lies on the art, under any lettering. `Ghost` covers nothing: the area's picture is repeated behind it three times, softer and weaker each time, for something that moves fast; `Angle, °` says where the copies trail, `Strength, %` how far apart they are. |
 | `Mark color` | For `Mark`: `auto` is white with a dark outline, or pick a color. The mark itself is picked from the bar of marks in the field on the image. |
 | Shape and `Tail` | For a ready-made bubble: its shape and tail can still be changed. |
 | `On the art` / `Light bubble` / `Dark bubble` | For `Text`: draw it with the caption's outline, or paint the area as a bubble first, so that any shape you paint becomes a bubble. |
@@ -442,6 +446,7 @@ The settings that are needed less often are behind `More…` in each text sectio
 | `Font size, %` | The effects' font size, % of image height. |
 | `Largest tilt, °` | Effects tilt at random, up to this many degrees. |
 | `Opacity` | How solid the effects are. |
+| `Glow`, `Glow color` | A glow round the letters of the effects, none to strong; pink or red makes a hot moan. `auto` is the letters' own color. |
 | `Color` | With `Colors` set to `custom`. |
 
 Where the effects land is not a number to set: `Shuffle` in the section's header arranges them differently, and Undo brings the last arrangement back.
