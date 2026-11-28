@@ -51,10 +51,10 @@ export type Shape =
 export type RegionKind = 'text' | 'sfx' | 'keepout' | 'censor' | 'mark' | 'tone' | 'lines' | 'frame'
 
 /** How a censor area covers the art. */
-export type CensorLook = 'bar' | 'white' | 'mosaic' | 'blur'
+export type CensorLook = 'bar' | 'white' | 'mosaic' | 'blur' | 'ghost'
 
 /** How a painted area looks: a cover, a tone, lines or a frame. Each kind has its own. */
-export type RegionLook = CensorLook | 'dots' | 'hatch' | 'cross' | 'fade' | 'focus' | 'speed' | 'tremor' | 'border' | 'double' | 'dark'
+export type RegionLook = CensorLook | 'dots' | 'hatch' | 'cross' | 'fade' | 'focus' | 'speed' | 'tremor' | 'halo' | 'border' | 'double' | 'dark' | 'xray'
 
 /** An area drawn on the image: text or an effect is fitted into it, everything keeps out of it, it is
  * covered (censor), or one mark stands in it. */

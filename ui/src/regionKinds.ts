@@ -19,6 +19,7 @@ export const LOOKS: Partial<Record<RegionKind, { value: RegionLook; label: strin
     { value: 'white', label: 'White' },
     { value: 'mosaic', label: 'Mosaic' },
     { value: 'blur', label: 'Blur' },
+    { value: 'ghost', label: 'Ghost' },
   ],
   tone: [
     { value: 'dots', label: 'Dots' },
@@ -30,11 +31,13 @@ export const LOOKS: Partial<Record<RegionKind, { value: RegionLook; label: strin
     { value: 'focus', label: 'Focus' },
     { value: 'speed', label: 'Speed' },
     { value: 'tremor', label: 'Tremor' },
+    { value: 'halo', label: 'Halo' },
   ],
   frame: [
     { value: 'border', label: 'Border' },
     { value: 'double', label: 'Double' },
     { value: 'dark', label: 'Dark' },
+    { value: 'xray', label: 'X-ray' },
   ],
 }
 
@@ -49,8 +52,8 @@ export const inked = (kind: RegionKind) => kind === 'mark' || kind === 'tone' ||
 
 /** What the "Size, %" slider of an area is called, and what it does, by kind. */
 export const STRENGTH: Partial<Record<RegionKind, { label: string; hint: string }>> = {
-  censor: { label: 'Strength, %', hint: 'How coarse the mosaic is, or how far the blur reaches' },
+  censor: { label: 'Strength, %', hint: 'How coarse the mosaic is, how far the blur reaches, or how far each ghost copy is shifted' },
   tone: { label: 'Dot size, %', hint: 'How coarse the tone is' },
-  lines: { label: 'Density, %', hint: 'How many lines there are; for a tremor, how many run beside the stroke' },
+  lines: { label: 'Density, %', hint: 'How many lines there are; for a tremor, how many run beside the stroke; for a halo, how long the spikes are' },
   frame: { label: 'Border width, %', hint: 'How thick the border is' },
 }

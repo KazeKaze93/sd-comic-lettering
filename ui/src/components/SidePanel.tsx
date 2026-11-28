@@ -76,6 +76,7 @@ const EFFECTS: SliderSpec[] = [
   { key: 'sfx_size', label: 'Font size, %', hint: 'Effect font size, % of image height', min: 1, max: 30, step: 0.5 },
   { key: 'sfx_tilt', label: 'Largest tilt, °', hint: 'Effects tilt at random up to this many degrees', min: 0, max: 45, step: 1 },
   { key: 'sfx_opacity', label: 'Opacity', hint: 'How solid the effects are', min: 0.1, max: 1, step: 0.05 },
+  { key: 'sfx_glow', label: 'Glow', hint: 'A glow round the letters of an effect: none to strong', min: 0, max: 1, step: 0.05 },
 ]
 const CUSTOM_MOOD: SliderSpec[] = [
   { key: 'jitter', label: 'Letters wobble', hint: 'Letters move off the line', min: 0, max: 1, step: 0.05 },
@@ -268,10 +269,10 @@ function AreasPanel() {
                 onCommit={(next) => changeRegion(region.id, { color: next === 'auto' ? undefined : next })}
               />
             )}
-            {(region.kind === 'tone' || (region.kind === 'lines' && region.look === 'speed')) && (
+            {(region.kind === 'tone' || (region.kind === 'lines' && region.look === 'speed') || (region.kind === 'censor' && region.look === 'ghost')) && (
               <Slider
                 label="Angle, °"
-                hint="Which way the pattern runs"
+                hint={region.kind === 'censor' ? 'Which way the copies trail: 0 to the right, 90 down' : 'Which way the pattern runs'}
                 value={region.rotation ?? 0}
                 min={-90}
                 max={90}
@@ -607,6 +608,7 @@ export function SidePanel() {
           'sfx',
           <>
             <Sliders specs={EFFECTS} />
+            <Color name="sfx_glow_color" label="Glow color" hint="auto: the letters' own color" />
             {settings.sfx_colors === 'custom' && (
               <>
                 <Color name="sfx_color" label="Color" />
