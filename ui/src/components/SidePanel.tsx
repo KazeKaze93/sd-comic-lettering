@@ -259,6 +259,8 @@ function Check({ name, label }: { name: string; label: string }) {
   return <Toggle checked={value} onChange={(next) => setSetting(name, next)} label={label} />
 }
 
+const GRADIENT_HINT = 'The color the letters fade to, top to bottom (bubbles and caption share it). auto: one color, no gradient'
+
 function Color({ name, label, hint }: { name: string; label: string; hint?: string }) {
   const value = useStore((state) => String(state.settings[name] ?? 'auto'))
   const setSetting = useStore((state) => state.setSetting)
@@ -415,7 +417,12 @@ export function SidePanel() {
             {Number(settings.bubble_stroke_width) > 0 && (
               <Color name="bubble_stroke_color" label="Outline color" hint="auto: black on a light bubble, white on a dark one" />
             )}
-            {settings.bubble_colors === 'custom' && <Color name="text_color" label="Text color (shared with Caption)" />}
+            {settings.bubble_colors === 'custom' && (
+              <>
+                <Color name="text_color" label="Text color (shared with Caption)" />
+                <Color name="text_color2" label="Gradient to" hint={GRADIENT_HINT} />
+              </>
+            )}
           </>,
         )}
       </Section>
@@ -449,6 +456,7 @@ export function SidePanel() {
             {settings.caption_colors === 'custom' && (
               <>
                 <Color name="text_color" label="Text color (shared with Bubbles)" />
+                <Color name="text_color2" label="Gradient to" hint={GRADIENT_HINT} />
                 <Color name="stroke_color" label="Outline color" />
               </>
             )}
@@ -480,7 +488,12 @@ export function SidePanel() {
           'sfx',
           <>
             <Sliders specs={EFFECTS} />
-            {settings.sfx_colors === 'custom' && <Color name="sfx_color" label="Color" />}
+            {settings.sfx_colors === 'custom' && (
+              <>
+                <Color name="sfx_color" label="Color" />
+                <Color name="sfx_color2" label="Gradient to" hint={GRADIENT_HINT} />
+              </>
+            )}
           </>,
         )}
       </Section>
