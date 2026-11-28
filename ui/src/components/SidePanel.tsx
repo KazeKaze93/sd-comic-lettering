@@ -66,6 +66,7 @@ const BUBBLES: SliderSpec[] = [
     max: 0.3,
     step: 0.01,
   },
+  { key: 'bubble_glow', label: 'Glow of drawn bubbles', hint: 'A glow round the bubbles you draw yourself (areas with a bubble fill): none to strong', min: 0, max: 1, step: 0.05 },
 ]
 const CAPTION: SliderSpec[] = [
   { key: 'free_size', label: 'Font size, %', hint: 'Caption font size, % of image height', min: 1, max: 30, step: 0.5 },
@@ -528,6 +529,9 @@ export function SidePanel() {
             {/* The outline's color goes with any Colors preset, so it does not wait for "custom". */}
             {Number(settings.bubble_stroke_width) > 0 && (
               <Color name="bubble_stroke_color" label="Outline color" hint="auto: black on a light bubble, white on a dark one" />
+            )}
+            {Number(settings.bubble_glow) > 0 && (
+              <Color name="bubble_glow_color" label="Glow color" hint="auto: white, or the bubble's own color for gray and blue" />
             )}
             {settings.bubble_colors === 'custom' && (
               <>

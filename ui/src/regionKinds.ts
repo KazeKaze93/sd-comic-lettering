@@ -32,6 +32,7 @@ export const LOOKS: Partial<Record<RegionKind, { value: RegionLook; label: strin
     { value: 'speed', label: 'Speed' },
     { value: 'tremor', label: 'Tremor' },
     { value: 'halo', label: 'Halo' },
+    { value: 'dashes', label: 'Dashes' },
   ],
   frame: [
     { value: 'border', label: 'Border' },
