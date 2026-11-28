@@ -38,9 +38,17 @@ function radius(shape: BubbleShape, angle: number, step: number) {
   if (shape === 'burst') return step % 2 === 0 ? 1 : 0.74
   if (shape === 'wavy') return 1 + 0.05 * Math.sin(16 * angle)
   // A shout drawn fast: spikes of uneven length, the same every time the shape is drawn.
-  if (shape === 'jagged') return step % 2 === 0 ? 1 + 0.25 * Math.abs((Math.sin(step * 12.9898) * 43758.5453) % 1) : 0.88
+  if (shape === 'jagged') return step % 2 === 0 ? 1 + 0.25 * noise(step) : 0.88
   return 1
 }
+
+/** A number from 0 to 1 that is the same for the same index every time: shapes drawn "at random" must not change under the hand. */
+function noise(index: number) {
+  return Math.abs((Math.sin(index * 12.9898) * 43758.5453) % 1)
+}
+
+/** How many drips hang from a dripping bubble. */
+const DRIPS = 8
 
 /** How many points a bubble template's outline is drawn with. */
 const OUTLINE_STEPS: Partial<Record<BubbleShape, number>> = { burst: 28, jagged: 44, wavy: 160 }
@@ -81,6 +89,23 @@ export function bubbleShapes(template: BubbleTemplate): Shape[] {
     }
   }
   const shapes: Shape[] = [{ type: 'polygon', points: body }]
+  if (template.shape === 'drip') {
+    // Drips hang from the underside, each a neck with a round end; the same every time the shape is drawn.
+    for (let index = 0; index < DRIPS; index += 1) {
+      const turn = ((25 + (130 * index) / (DRIPS - 1)) * Math.PI) / 180
+      const x = cx + 0.92 * rx * Math.cos(turn)
+      const y = cy + 0.92 * ry * Math.sin(turn)
+      const length = ry * (0.2 + 0.5 * noise(index))
+      const wide = Math.max(3, 0.12 * Math.min(rx, ry))
+      const dripPoints: [number, number][] = [point(x - wide * 0.4, y - wide), point(x + wide * 0.4, y - wide), point(x + wide * 0.4, y + length)]
+      for (let step = 0; step <= 8; step += 1) {
+        const angle = (Math.PI * step) / 8
+        dripPoints.push(point(x + wide * 0.7 * Math.cos(angle), y + length + wide * 0.9 * Math.sin(angle)))
+      }
+      dripPoints.push(point(x - wide * 0.4, y + length))
+      shapes.push({ type: 'polygon', points: dripPoints })
+    }
+  }
   if (template.tail !== 'none') {
     const angle = (TAIL_ANGLES[template.tail] * Math.PI) / 180
     const at = (far: number, turn: number) => point(cx + rx * far * Math.cos(angle + turn), cy + ry * far * Math.sin(angle + turn))
@@ -184,5 +209,5 @@ export function placeHandles(args: {
   return { knob, corner }
 }
 
-export const BUBBLE_SHAPES: BubbleShape[] = ['oval', 'box', 'cloud', 'burst', 'thought', 'wavy', 'jagged']
+export const BUBBLE_SHAPES: BubbleShape[] = ['oval', 'box', 'cloud', 'burst', 'thought', 'wavy', 'jagged', 'drip']
 export const BUBBLE_TAILS: BubbleTail[] = ['none', 'down-left', 'down', 'down-right', 'left', 'right', 'up-left', 'up', 'up-right']

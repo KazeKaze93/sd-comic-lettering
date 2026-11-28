@@ -28,7 +28,16 @@ const ALL_TEXT: SliderSpec[] = [
   { key: 'rotation', label: 'Tilt, °', hint: 'Tilt all text, degrees', min: -45, max: 45, step: 0.5 },
   { key: 'opacity', label: 'Opacity', hint: 'How solid all text is', min: 0.1, max: 1, step: 0.05 },
   { key: 'gradient_angle', label: 'Gradient angle, °', hint: 'Which way every gradient runs: 0 top to bottom, 90 left to right', min: -180, max: 180, step: 5 },
+  { key: 'drip', label: 'Drips', hint: 'Drips run down from the letters: none to many and long', min: 0, max: 1, step: 0.05 },
 ]
+const BUBBLE_GLOW: SliderSpec = {
+  key: 'caption_bubble_glow',
+  label: 'Bubble glow',
+  hint: "A glow of the outline's color round the caption's bubble: none to strong",
+  min: 0,
+  max: 1,
+  step: 0.05,
+}
 const TAIL_ANGLE: SliderSpec = {
   key: 'caption_tail_angle',
   label: 'Tail direction, °',
@@ -541,6 +550,7 @@ export function SidePanel() {
             {drawn && settings.caption_tail === 'custom' && <Sliders specs={[TAIL_ANGLE]} />}
             {drawn && (
               <>
+                <Sliders specs={[BUBBLE_GLOW]} />
                 <Color name="caption_bubble_color" label="Bubble fill" hint="auto: the bubble color above" />
                 <Color name="caption_bubble_color2" label="Fill gradient to" hint="The color the bubble's fill fades to. auto: one color" />
               </>

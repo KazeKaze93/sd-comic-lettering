@@ -82,7 +82,7 @@ export interface Region {
 
 export type Tool = 'off' | 'bubble' | 'brush' | 'eraser'
 
-export type BubbleShape = 'oval' | 'box' | 'cloud' | 'burst' | 'thought' | 'wavy' | 'jagged'
+export type BubbleShape = 'oval' | 'box' | 'cloud' | 'burst' | 'thought' | 'wavy' | 'jagged' | 'drip'
 export type BubbleTail = 'none' | 'down-left' | 'down' | 'down-right' | 'left' | 'right' | 'up-left' | 'up' | 'up-right'
 
 /** A bubble put on the image from a template: its outline is worked out from these. */
