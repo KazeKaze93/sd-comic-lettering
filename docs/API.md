@@ -87,7 +87,7 @@ The font file, cached by the browser for a day. `404` for an unknown name. Only 
 {"settings": { "...": "..." }, "auto": {"enabled": true, "text": "Hi", "caption": "", "sfx": ""}}
 ```
 
-Writes `user_settings.json`. Values are cleaned first (`merge_values`): unknown keys are dropped, wrong types fall back to the default, list values must belong to their list. `auto` is optional; without it the saved one is kept. Answers `{"ok": true}`.
+Writes `user_settings.json` (to a file beside it first, then moved into place, so an interrupted save keeps the old settings). Values are cleaned first (`merge_values`): unknown keys are dropped, wrong types fall back to the default, list values must belong to their list, and a number outside the range of its slider (`web.LIMITS`, the same as the ComfyUI node's) is brought into it; NaN and infinity become the default. A file that cannot be written answers `500` with `{"error": "Could not save the settings: ..."}`. `auto` is optional; without it the saved one is kept. Answers `{"ok": true}`.
 
 The ComfyUI page does not call this route: there the node holds the settings.
 

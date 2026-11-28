@@ -116,7 +116,7 @@ A dict of plain values: it survives `json.dumps` and back.
 }
 ```
 
-`info["warnings"]` is always there: a list of sentences, each saying what was asked for and could not be done. Empty when all went as asked. The hosts show them as they are: the editor in its status line, everything else on the error stream (`web.log_warnings`).
+`info["warnings"]` is always there: a list of sentences, each saying what was asked for and could not be done. Empty when all went as asked. Two things put a sentence there: line breaks typed by hand that did not fit, and a font that has no glyph for a letter of the text it was chosen for. In that case the default font (`Comic Relief Bold`, Latin and Cyrillic) is used for that kind of text (bubbles, caption, sound effects), and the scene's `style` carries it, so `draw()` draws what `arrange()` planned; if the default font lacks the letter too, the text is left alone and the sentence says it is drawn as empty boxes. `arrange()` does not change the `Style` it was given. The hosts show them as they are: the editor in its status line, everything else on the error stream (`web.log_warnings`).
 
 `info["characters"]` is present when something was placed automatically: `True` when a character mask was used, `False` when none was available.
 

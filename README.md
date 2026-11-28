@@ -469,6 +469,7 @@ Your own `.ttf` / `.otf` files go into `fonts/`: they are listed first and are g
 | The editor looks old after an update | Hard-refresh the page (Ctrl+F5). |
 | A line of `Bubbles` shows `cap` or `—` | It fitted no bubble. Shorten it, lower `Smallest font, %`, give the line a size of its own (`[6]` at its start), or put a bubble of your own where it should go. |
 | `the line breaks typed with "\|" do not fit` | Your lines would need a font below `Smallest font, %`, so the text was wrapped automatically. Break the longest line once more, or put a size at the start of the line (`[6]`) to keep the breaks at any size. |
+| `The font "Bangers" has no letters for …, so "Comic Relief Bold" was used` | The chosen font has no glyphs for letters of your text (Cyrillic is missing in `Bangers`, `Chewy`, `Comic Neue Bold`, `Creepster`, `Gloria Hallelujah`, `Luckiest Guy`, `Patrick Hand`, `Permanent Marker` and `MV Boli`). The default font drew that kind of text instead. Pick a font that has them, or ignore it. If even that font lacks the letters, they are drawn as empty boxes and the note says so. |
 | The marks on the bars are plain characters, some in color | The host was not restarted after the update: restart it. |
 | ComfyUI: `The node has no image yet` | Run the workflow once first: the editor shows the image the node last received. |
 
