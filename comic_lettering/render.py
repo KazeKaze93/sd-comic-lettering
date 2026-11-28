@@ -69,10 +69,11 @@ PALETTES = {
     "custom": "custom",
 }
 
-BUBBLE_SHAPES = ["none", "oval", "box", "cloud", "burst", "thought", "wavy", "jagged", "dashed", "drip", "torn", "message", "soft"]
+BUBBLE_SHAPES = ["none", "oval", "box", "cloud", "burst", "thought", "wavy", "jagged", "dashed", "drip", "torn", "message", "soft", "label"]
 MESSAGE_RADIUS = 1.0    # of the font size: how round the corners of a message bubble are, at most
 SOFT_BLUR = 0.5         # of the font size: how far the edge of a soft bubble is smeared
 SOFT_ALPHA = 0.55       # how solid the middle of a soft bubble is
+LABEL_ARROW = (2.6, 0.26, 0.95, 0.8)  # of the font size: the arrow's length beyond the box, its shaft's width, its head's width and length
 TORN_STEP = 0.55        # of the font size: the distance between the points along the edge of a torn box
 TORN_SPIKE = (0.06, 0.32)  # of the font size: how far a spike of a torn box reaches out, the least and the most
 DRIP_GAP = 0.2         # of the font size: the least room between two drips
@@ -953,7 +954,7 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
     where the center of the text goes.
     """
     rng = random.Random(seed * 31 + 5)
-    if kind in ("box", "torn", "message"):
+    if kind in ("box", "torn", "message", "label"):
         a = text_w / 2.0 + size * 0.7
         b = text_h / 2.0 + size * 0.55
     else:
@@ -962,6 +963,8 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
     if kind == "soft":  # a soft edge needs room to fade out in
         a, b = a * 1.1, b * 1.25
     tail_len = size * 0.9 + b * 0.3
+    if kind == "label":
+        tail_len = size * LABEL_ARROW[0] + b * 0.3  # room for an arrow beside the box
     thick = max(2, int(round(size * 0.09)))
     margin = int(tail_len + max(a, b) * 0.32 + thick + 4 + (b * 0.8 + size if kind == "drip" else 0)  # drips hang below
                  + (size * 2 * SOFT_BLUR + size if kind == "soft" else 0))  # the blur of a soft patch reaches out
@@ -977,6 +980,8 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
 
     if kind == "box":
         draw.rounded_rectangle(up([(cx - a, cy - b), (cx + a, cy + b)]), radius=size * 0.5 * scale, fill=255)
+    elif kind == "label":  # a plain label with square corners; its tail is an arrow, drawn below
+        draw.rounded_rectangle(up([(cx - a, cy - b), (cx + a, cy + b)]), radius=size * 0.1 * scale, fill=255)
     elif kind in ("cloud", "thought"):  # a thought bubble is a cloud with a tail of small circles
         radius = 0.36 * min(a, b)
         draw.ellipse(up([(cx - a + radius * 0.6, cy - b + radius * 0.6),
@@ -1038,6 +1043,20 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
         direction = (math.cos(math.radians(tail_angle)), math.sin(math.radians(tail_angle)))
     if kind in ("message", "soft"):
         direction = None  # a message has its hook, a soft patch no tail
+    if kind == "label" and direction is not None:
+        # An arrow that leaves the box's edge, shaft and head in one piece: the outline draws round it.
+        length = math.hypot(*direction)
+        dx, dy = direction[0] / length, direction[1] / length
+        reach = min(a / abs(dx) if dx else 1e9, b / abs(dy) if dy else 1e9)  # where the ray leaves the box
+        _, shaft, head, head_len = [size * value for value in LABEL_ARROW]
+        start = (cx + dx * (reach - size * 0.1), cy + dy * (reach - size * 0.1))
+        neck = (cx + dx * (reach + tail_len - head_len), cy + dy * (reach + tail_len - head_len))
+        tip = (cx + dx * (reach + tail_len), cy + dy * (reach + tail_len))
+        draw.polygon(up([(start[0] - dy * shaft / 2, start[1] + dx * shaft / 2), (start[0] + dy * shaft / 2, start[1] - dx * shaft / 2),
+                         (neck[0] + dy * shaft / 2, neck[1] - dx * shaft / 2), (neck[0] + dy * head / 2, neck[1] - dx * head / 2),
+                         tip, (neck[0] - dy * head / 2, neck[1] + dx * head / 2), (neck[0] - dy * shaft / 2, neck[1] + dx * shaft / 2)]),
+                     fill=255)
+        direction = None
     if direction is not None:
         length = math.hypot(*direction)
         dx, dy = direction[0] / length, direction[1] / length
