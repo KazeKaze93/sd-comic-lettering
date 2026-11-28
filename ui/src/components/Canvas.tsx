@@ -6,6 +6,9 @@ import type { Pin, Region, SceneItem, Shape, Slot } from '../types'
 import { Button } from './controls'
 import { MarksBar } from './MarksBar'
 
+/** The least a bubble put on the image is across, in image pixels. */
+const MIN_BUBBLE = 24
+
 /** Keep receiving the pointer while it is down, where the browser allows it. */
 function capture(event: ReactPointerEvent) {
   try {
@@ -188,6 +191,9 @@ const TINTS: Record<Region['kind'], string> = {
   keepout: 'rgb(var(--cl-danger))',
   censor: 'rgb(var(--cl-hand))',
   mark: 'rgb(var(--cl-hand))',
+  tone: 'rgb(var(--cl-hand))',
+  lines: 'rgb(var(--cl-hand))',
+  frame: 'rgb(var(--cl-hand))',
 }
 function pathOf(points: [number, number][], closed: boolean) {
   return points.map(([x, y], index) => `${index ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ') + (closed ? ' Z' : '')
@@ -295,11 +301,18 @@ function DrawLayer({ slot, scale, onDraw }: { slot: Slot; scale: number; onDraw:
   const boxOfDrag = (list: [number, number][]): Box => {
     const [ax, ay] = list[0]
     const [bx, by] = list[list.length - 1]
+    const keep = (box: Box): Box => {
+      // Inside the image, and never flat: a bubble dragged out along one line is given the room of a few pixels.
+      const [x0, y0, x1, y1] = box
+      const left = Math.max(0, Math.min(x0, slot.width - MIN_BUBBLE))
+      const top = Math.max(0, Math.min(y0, slot.height - MIN_BUBBLE))
+      return [left, top, Math.min(slot.width, Math.max(x1, left + MIN_BUBBLE)), Math.min(slot.height, Math.max(y1, top + MIN_BUBBLE))]
+    }
     if (Math.hypot(bx - ax, by - ay) * scale < 12) {
       const half = [0.13 * slot.width, 0.09 * slot.height]
-      return [ax - half[0], ay - half[1], ax + half[0], ay + half[1]]
+      return keep([ax - half[0], ay - half[1], ax + half[0], ay + half[1]])
     }
-    return [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)]
+    return keep([Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)])
   }
   const shapeOf = (list: [number, number][]): Shape =>
     tool === 'brush'
@@ -480,8 +493,10 @@ function Handle({ item, slot, scale, view, frames }: { item: SceneItem; slot: Sl
   const frame = useRef<HTMLDivElement>(null)
   const place = placeOf(item)
 
-  // The server's answer replaces what the drag showed meanwhile.
-  useEffect(() => setPending(null), [slot.version])
+  // The server's answer replaces what the drag showed meanwhile; a render that changed nothing
+  // (the item was put back where it was) ends the drag's picture too, or it would stay.
+  const settled = useStore((state) => state.settled)
+  useEffect(() => setPending(null), [slot.version, settled])
 
   if (!place) return null
   const pinned = id in slot.pins
@@ -672,7 +687,8 @@ function AreaGrip({ region, slot, scale, view, frames }: { region: Region; slot:
   const [ghost, setGhost] = useState<{ box: Box; dx: number; dy: number; factor: number; turn: number } | null>(null)
   const reshaping = useRef<{ kind: 'size' | 'turn'; x: number; y: number } | null>(null)
   const grip = useRef<HTMLDivElement>(null)
-  useEffect(() => setGhost(null), [slot.version])
+  const settled = useStore((state) => state.settled)
+  useEffect(() => setGhost(null), [slot.version, settled])
   const box = boxOf(region.shapes)
   if (!box) return null
   const shown = ghost ? ghost.box : box
@@ -821,6 +837,9 @@ function AreaField({ region, slot, scale }: { region: Region; slot: Slot; scale:
     void render()
     pickRegion(null)
   }
+  // The text is typed without drawing; the draw comes with the field's blur. A browser may not send
+  // a blur to a field that is taken away, so the field draws once more as it goes.
+  useEffect(() => () => void useStore.getState().render(), [])
   return (
     <div
       className="absolute z-10 flex flex-col gap-1 rounded border border-cl-accent bg-cl-surface p-1.5 shadow-lg"
@@ -876,6 +895,8 @@ function Picture({ slot }: { slot: Slot }) {
   const tool = useStore((state) => state.tool)
   const pickedId = useStore((state) => state.region)
   const [drawing, setDrawing] = useState<Shape | null>(null)
+  // A stroke under way when the tool changes (a key pressed, C held) would never get its pointer-up.
+  useEffect(() => setDrawing(null), [tool, showOriginal])
   const picked = slot.regions.find((region) => region.id === pickedId)
   const { ref, size, room } = useFit(slot.width, slot.height)
   const which = showOriginal || slot.empty ? 'original' : 'result'
@@ -946,6 +967,7 @@ function DropZone() {
   }
   const drop = (event: DragEvent) => {
     event.preventDefault()
+    event.stopPropagation() // the canvas around takes a drop too: the file would be uploaded twice
     setOver(false)
     take(event.dataTransfer.files[0])
   }

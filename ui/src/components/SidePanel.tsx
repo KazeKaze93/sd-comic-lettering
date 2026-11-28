@@ -5,7 +5,8 @@ import { useStore } from '../store'
 import { BUBBLE_SHAPES, BUBBLE_TAILS, textless } from '../geometry'
 import { BubblesField } from './BubblesField'
 import { MarksBar } from './MarksBar'
-import type { BubbleShape, BubbleTail, CensorLook, Region, RegionKind, SectionId, Tool } from '../types'
+import { firstLook, inked, KINDS, LOOKS, painted, STRENGTH } from '../regionKinds'
+import type { BubbleShape, BubbleTail, Region, RegionKind, RegionLook, SectionId, Tool } from '../types'
 import { Button, ColorField, Icon, IconButton, Section, Segmented, Select, Slider, Toggle } from './controls'
 
 type FieldName = 'text' | 'caption' | 'sfx'
@@ -26,7 +27,16 @@ const ALL_TEXT: SliderSpec[] = [
   { key: 'arc', label: 'Bend into an arc', hint: 'Curve the lines up or down', min: -1, max: 1, step: 0.05 },
   { key: 'rotation', label: 'Tilt, °', hint: 'Tilt all text, degrees', min: -45, max: 45, step: 0.5 },
   { key: 'opacity', label: 'Opacity', hint: 'How solid all text is', min: 0.1, max: 1, step: 0.05 },
+  { key: 'gradient_angle', label: 'Gradient angle, °', hint: 'Which way every gradient runs: 0 top to bottom, 90 left to right', min: -180, max: 180, step: 5 },
 ]
+const TAIL_ANGLE: SliderSpec = {
+  key: 'caption_tail_angle',
+  label: 'Tail direction, °',
+  hint: 'Where the tail points, degrees: 0 right, 90 down, 180 left, 270 up',
+  min: 0,
+  max: 360,
+  step: 5,
+}
 const BUBBLES: SliderSpec[] = [
   { key: 'bubble_size', label: 'Largest font, %', hint: 'Largest font in a bubble, % of image height', min: 1, max: 30, step: 0.5 },
   {
@@ -67,26 +77,46 @@ const CUSTOM_MOOD: SliderSpec[] = [
   { key: 'line_spacing', label: 'Line spacing', hint: 'Space between lines', min: 0.7, max: 1.6, step: 0.02 },
 ]
 
-const KINDS: { value: RegionKind; label: string }[] = [
-  { value: 'text', label: 'Text' },
-  { value: 'sfx', label: 'Effect' },
-  { value: 'mark', label: 'Mark' },
-  { value: 'censor', label: 'Censor' },
-  { value: 'keepout', label: 'Keep out' },
-]
-const LOOKS: { value: CensorLook; label: string }[] = [
-  { value: 'bar', label: 'Black' },
-  { value: 'white', label: 'White' },
-  { value: 'mosaic', label: 'Mosaic' },
-  { value: 'blur', label: 'Blur' },
-]
 const FILLS: { value: Region['fill']; label: string }[] = [
   { value: 'none', label: 'On the art' },
   { value: 'light', label: 'Light bubble' },
   { value: 'dark', label: 'Dark bubble' },
 ]
 
-const KIND_NAMES: Record<RegionKind, string> = { text: 'text', sfx: 'effect', keepout: 'keep out', censor: 'censor', mark: 'mark' }
+const kindLabel = (kind: RegionKind) => KINDS.find((entry) => entry.value === kind)?.label ?? kind
+const KIND_LABELS = KINDS.map((entry) => entry.label)
+
+/** What an area is for, from a list: there are too many to lay out in a row. */
+function KindSelect({ value, onChange }: { value: RegionKind; onChange: (kind: RegionKind) => void }) {
+  return (
+    <Select
+      ariaLabel="What the area is for"
+      value={kindLabel(value)}
+      options={KIND_LABELS}
+      onChange={(label) => onChange(KINDS.find((entry) => entry.label === label)?.value ?? value)}
+    />
+  )
+}
+
+/** How the kind looks, where it has looks to choose from. */
+function LookRow({ kind, value, onChange }: { kind: RegionKind; value: RegionLook | undefined; onChange: (look: RegionLook) => void }) {
+  const looks = LOOKS[kind]
+  if (!looks) return null
+  return <Segmented<RegionLook> compact value={value ?? looks[0].value} options={looks} onChange={onChange} />
+}
+
+/** The shape of a bubble template, from a list. */
+function ShapeSelect({ value, onChange }: { value: BubbleShape; onChange: (shape: BubbleShape) => void }) {
+  const label = (shape: string) => shape[0].toUpperCase() + shape.slice(1)
+  return (
+    <Select
+      ariaLabel="Bubble shape"
+      value={label(value)}
+      options={BUBBLE_SHAPES.map(label)}
+      onChange={(next) => onChange((BUBBLE_SHAPES.find((shape) => label(shape) === next) ?? value) as BubbleShape)}
+    />
+  )
+}
 
 /** What to do with the tool in hand, in a line; shown while no area is picked. */
 const TOOL_HINTS: Record<Tool, string> = {
@@ -107,14 +137,13 @@ function AreasPanel() {
   const stamp = useStore((state) => state.stamp)
   const paint = useStore((state) => state.paint)
   const { setBrush, pickRegion, changeRegion, removeRegion, undoShape, render, setStamp, setPaint, reshape } = useStore.getState()
-  const shapes = BUBBLE_SHAPES.map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1) }))
   if (!regions) return null
   const picked = regions.some((region) => region.id === pickedId) ? pickedId : null
   return (
     <>
       {picked === null && tool === 'bubble' && (
         <>
-          <Segmented<BubbleShape> value={stamp.shape} options={shapes} onChange={(shape) => setStamp({ shape })} />
+          <ShapeSelect value={stamp.shape} onChange={(shape) => setStamp({ shape })} />
           <div className="grid grid-cols-2 gap-2">
             <Select label="Tail" value={stamp.tail} options={BUBBLE_TAILS} onChange={(tail) => setStamp({ tail: tail as BubbleTail })} />
             <Select label="Bubble color" value={stamp.fill} options={['light', 'dark']} onChange={(fill) => setStamp({ fill: fill as 'light' | 'dark' })} />
@@ -123,8 +152,8 @@ function AreasPanel() {
       )}
       {picked === null && tool === 'brush' && (
         <>
-          <Segmented<RegionKind> compact value={paint.kind} options={KINDS} onChange={(kind) => setPaint({ kind })} />
-          {paint.kind === 'censor' && <Segmented<CensorLook> compact value={paint.look} options={LOOKS} onChange={(look) => setPaint({ look })} />}
+          <KindSelect value={paint.kind} onChange={(kind) => setPaint({ kind })} />
+          <LookRow kind={paint.kind} value={paint.look} onChange={(look) => setPaint({ look })} />
         </>
       )}
       {picked === null && (tool === 'brush' || tool === 'eraser') && (
@@ -150,10 +179,10 @@ function AreasPanel() {
             >
               <span className={`h-2.5 w-2.5 shrink-0 rounded-sm ${region.kind === 'keepout' ? 'bg-cl-danger' : 'bg-cl-hand'}`} aria-hidden="true" />
               <span className="shrink-0 text-xs font-medium text-cl-text">Area {index + 1}</span>
-              <span className="shrink-0 text-[11px] text-cl-muted">{KIND_NAMES[region.kind]}</span>
+              <span className="shrink-0 text-[11px] text-cl-muted">{kindLabel(region.kind).toLowerCase()}</span>
               <span className="min-w-0 flex-1 truncate text-[11px] text-cl-muted">
-                {region.kind === 'censor'
-                  ? (LOOKS.find((look) => look.value === (region.look ?? 'bar'))?.label ?? '—')
+                {LOOKS[region.kind]
+                  ? (LOOKS[region.kind]?.find((look) => look.value === (region.look ?? firstLook(region.kind)))?.label ?? '—')
                   : !textless(region) && region.text.trim()
                     ? region.text.trim().replace(/\s+/g, ' ')
                     : '—'}
@@ -187,36 +216,47 @@ function AreasPanel() {
                 </Button>
               </span>
             </div>
-            <Segmented<RegionKind> compact value={region.kind} options={KINDS} onChange={(kind) => changeRegion(region.id, { kind })} />
-            {region.kind === 'censor' && (
-              <>
-                <Segmented<CensorLook> compact value={region.look ?? 'bar'} options={LOOKS} onChange={(look) => changeRegion(region.id, { look })} />
-                {(region.look === 'mosaic' || region.look === 'blur') && (
-                  <Slider
-                    label="Strength, %"
-                    hint="How coarse the mosaic is, or how far the blur reaches"
-                    value={Math.round((region.scale ?? 1) * 100)}
-                    min={30}
-                    max={400}
-                    step={10}
-                    onChange={(value) => changeRegion(region.id, { scale: value / 100 }, false)}
-                    onCommit={() => void render()}
-                  />
-                )}
-              </>
+            <KindSelect
+              value={region.kind}
+              onChange={(kind) => changeRegion(region.id, { kind, look: firstLook(kind), ...(inked(kind) ? {} : { color: undefined }) })}
+            />
+            <LookRow kind={region.kind} value={region.look} onChange={(look) => changeRegion(region.id, { look })} />
+            {painted(region.kind) && STRENGTH[region.kind] && (region.kind !== 'censor' || region.look === 'mosaic' || region.look === 'blur') && (
+              <Slider
+                label={STRENGTH[region.kind]?.label ?? 'Strength, %'}
+                hint={STRENGTH[region.kind]?.hint ?? ''}
+                value={Math.round((region.scale ?? 1) * 100)}
+                min={30}
+                max={400}
+                step={10}
+                onChange={(value) => changeRegion(region.id, { scale: value / 100 }, false)}
+                onCommit={() => void render()}
+              />
             )}
-            {region.kind === 'mark' && (
+            {inked(region.kind) && (
               <ColorField
-                label="Mark color"
-                hint="auto: white with a dark outline"
+                label={region.kind === 'mark' ? 'Mark color' : 'Color'}
+                hint={region.kind === 'mark' ? 'auto: white with a dark outline' : 'auto: black'}
                 value={region.color ?? 'auto'}
                 onDraft={(next) => changeRegion(region.id, { color: next === 'auto' ? undefined : next }, false)}
                 onCommit={(next) => changeRegion(region.id, { color: next === 'auto' ? undefined : next })}
               />
             )}
+            {(region.kind === 'tone' || (region.kind === 'lines' && region.look === 'speed')) && (
+              <Slider
+                label="Angle, °"
+                hint="Which way the pattern runs"
+                value={region.rotation ?? 0}
+                min={-90}
+                max={90}
+                step={5}
+                onChange={(value) => changeRegion(region.id, { rotation: value }, false)}
+                onCommit={() => void render()}
+              />
+            )}
             {region.template && (
               <>
-                <Segmented<BubbleShape> value={region.template.shape} options={shapes} onChange={(shape) => reshape(region.id, { shape })} />
+                <ShapeSelect value={region.template.shape} onChange={(shape) => reshape(region.id, { shape })} />
                 <Select label="Tail" value={region.template.tail} options={BUBBLE_TAILS} onChange={(tail) => reshape(region.id, { tail: tail as BubbleTail })} />
               </>
             )}
@@ -498,6 +538,13 @@ export function SidePanel() {
               <p className="text-[11px] leading-snug text-cl-muted">In a bubble, the caption uses the bubble text outline (Bubbles › More).</p>
             )}
             <Sliders specs={CAPTION} />
+            {drawn && settings.caption_tail === 'custom' && <Sliders specs={[TAIL_ANGLE]} />}
+            {drawn && (
+              <>
+                <Color name="caption_bubble_color" label="Bubble fill" hint="auto: the bubble color above" />
+                <Color name="caption_bubble_color2" label="Fill gradient to" hint="The color the bubble's fill fades to. auto: one color" />
+              </>
+            )}
             {settings.caption_colors === 'custom' && (
               <>
                 <Color name="text_color" label="Text color (shared with Bubbles)" />

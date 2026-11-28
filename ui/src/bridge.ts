@@ -28,7 +28,8 @@ export function onHostMessage(handler: (message: HostMessage) => void) {
   const listener = (event: MessageEvent) => {
     if (event.origin !== window.location.origin || event.source !== window.parent) return
     const data = event.data as { type?: unknown } | null
-    if (data && data.type === 'SDCL_INIT') handler(event.data as HostMessage)
+    // An opening with no image to speak of is no opening: the page would fail on it.
+    if (data && data.type === 'SDCL_INIT' && (data as { image?: unknown }).image) handler(event.data as HostMessage)
   }
   window.addEventListener('message', listener)
   return () => window.removeEventListener('message', listener)

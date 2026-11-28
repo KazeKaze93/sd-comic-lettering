@@ -48,10 +48,13 @@ export type Shape =
   /** Rubs out what the shapes before it painted. */
   | { type: 'erase'; points: [number, number][]; width: number }
 
-export type RegionKind = 'text' | 'sfx' | 'keepout' | 'censor' | 'mark'
+export type RegionKind = 'text' | 'sfx' | 'keepout' | 'censor' | 'mark' | 'tone' | 'lines' | 'frame'
 
 /** How a censor area covers the art. */
 export type CensorLook = 'bar' | 'white' | 'mosaic' | 'blur'
+
+/** How a painted area looks: a cover, a tone, lines or a frame. Each kind has its own. */
+export type RegionLook = CensorLook | 'dots' | 'hatch' | 'cross' | 'fade' | 'focus' | 'speed' | 'border' | 'double' | 'dark'
 
 /** An area drawn on the image: text or an effect is fitted into it, everything keeps out of it, it is
  * covered (censor), or one mark stands in it. */
@@ -71,15 +74,15 @@ export interface Region {
   flip?: boolean
   /** Set on a bubble made from a template, so its shape and tail can still be changed. */
   template?: BubbleTemplate
-  /** Censor areas: how the art under them is covered; a bar when not set. */
-  look?: CensorLook
-  /** Mark areas: '#rrggbb', or none for white with a dark outline. */
+  /** Censor, tone, lines and frame areas: how they look; the kind's first when not set. */
+  look?: RegionLook
+  /** Mark, tone, lines and frame areas: '#rrggbb', or none for white (a mark) or black. */
   color?: string
 }
 
 export type Tool = 'off' | 'bubble' | 'brush' | 'eraser'
 
-export type BubbleShape = 'oval' | 'box' | 'cloud' | 'burst' | 'thought'
+export type BubbleShape = 'oval' | 'box' | 'cloud' | 'burst' | 'thought' | 'wavy' | 'jagged'
 export type BubbleTail = 'none' | 'down-left' | 'down' | 'down-right' | 'left' | 'right' | 'up-left' | 'up' | 'up-right'
 
 /** A bubble put on the image from a template: its outline is worked out from these. */

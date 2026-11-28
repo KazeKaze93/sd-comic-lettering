@@ -1,7 +1,8 @@
+import { painted } from './regionKinds'
 import type { BubbleShape, BubbleTail, BubbleTemplate, Region, Shape } from './types'
 
 /** Areas that carry no text: they are told apart by their kind alone. */
-export const textless = (region: Region) => region.kind === 'keepout' || region.kind === 'censor'
+export const textless = (region: Region) => region.kind === 'keepout' || painted(region.kind)
 
 export type Box = [number, number, number, number]
 
@@ -35,8 +36,14 @@ const TAIL_ANGLES: Record<Exclude<BubbleTail, 'none'>, number> = {
 function radius(shape: BubbleShape, angle: number, step: number) {
   if (shape === 'cloud' || shape === 'thought') return 0.9 + 0.1 * Math.abs(Math.sin(4.5 * angle))
   if (shape === 'burst') return step % 2 === 0 ? 1 : 0.74
+  if (shape === 'wavy') return 1 + 0.05 * Math.sin(16 * angle)
+  // A shout drawn fast: spikes of uneven length, the same every time the shape is drawn.
+  if (shape === 'jagged') return step % 2 === 0 ? 1 + 0.25 * Math.abs((Math.sin(step * 12.9898) * 43758.5453) % 1) : 0.88
   return 1
 }
+
+/** How many points a bubble template's outline is drawn with. */
+const OUTLINE_STEPS: Partial<Record<BubbleShape, number>> = { burst: 28, jagged: 44, wavy: 160 }
 
 /** The outline of a bubble template in its box: the body, and its tail as shapes of their own
  * (the server joins everything an area is made of into one outline). */
@@ -65,7 +72,7 @@ export function bubbleShapes(template: BubbleTemplate): Shape[] {
       }
     }
   } else {
-    const steps = template.shape === 'burst' ? 28 : 72
+    const steps = OUTLINE_STEPS[template.shape] ?? 72
     body = []
     for (let step = 0; step < steps; step += 1) {
       const angle = (2 * Math.PI * step) / steps
@@ -177,5 +184,5 @@ export function placeHandles(args: {
   return { knob, corner }
 }
 
-export const BUBBLE_SHAPES: BubbleShape[] = ['oval', 'box', 'cloud', 'burst', 'thought']
+export const BUBBLE_SHAPES: BubbleShape[] = ['oval', 'box', 'cloud', 'burst', 'thought', 'wavy', 'jagged']
 export const BUBBLE_TAILS: BubbleTail[] = ['none', 'down-left', 'down', 'down-right', 'left', 'right', 'up-left', 'up', 'up-right']

@@ -2,7 +2,8 @@ import { create } from 'zustand'
 import { api, type NewSession } from './api'
 import { tellHost, type NodeState } from './bridge'
 import { boxOf, bubbleShapes, turned } from './geometry'
-import type { BubbleTemplate, CensorLook, HostImage, Options, Pin, Region, RegionKind, SectionId, Settings, Shape, Slot, Source, Tool } from './types'
+import { firstLook, LOOKS } from './regionKinds'
+import type { BubbleTemplate, HostImage, Options, Pin, Region, RegionKind, RegionLook, SectionId, Settings, Shape, Slot, Source, Tool } from './types'
 
 const FONT_KEYS = ['font', 'caption_font', 'sfx_font']
 
@@ -33,7 +34,9 @@ interface State {
   /** The template the bubble tool puts down next, and how its bubble is painted. */
   stamp: { shape: BubbleTemplate['shape']; tail: BubbleTemplate['tail']; fill: 'light' | 'dark' }
   /** What a new area drawn with the brush is for, and, for a censor, how it covers the art. */
-  paint: { kind: RegionKind; look: CensorLook }
+  paint: { kind: RegionKind; look: RegionLook }
+  /** Counts every render that has come to an end, changed or not: what a gesture showed meanwhile can go. */
+  settled: number
   /** An area being dragged, and how far, in image pixels: its tint follows before anything is redrawn. */
   nudge: { id: string; dx: number; dy: number; factor?: number; turn?: number } | null
   /** The area under the pointer, with the arrow: its tint shows while the pointer is on it. */
@@ -114,6 +117,10 @@ const HISTORY_LIMIT = 50
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let rendering = false
 let renderAgain = false
+/** Whether the render that waits for the one under way is a step to take back: only if one of those who asked for it wanted that. */
+let queuedRecord: boolean | null = null
+/** The latest hostOpened: an answer that comes after a newer call is dropped. */
+let opened = 0
 // One timeline for both images: the texts and the look are shared, so two would undo each other's changes.
 let past: HistoryEntry[] = []
 let future: HistoryEntry[] = []
@@ -153,6 +160,11 @@ function slotOf(created: NewSession): Slot {
 let regionCount = 0
 /** In ComfyUI: the layout the node came with, kept for when there is no image to put it on yet. */
 let nodeLayout: NodeState['layout'] = { pins: {}, regions: [] }
+
+/** What was painted on a bubble made from a template beyond its own outline: strokes, and rubbing out. */
+function extraShapes(region: Region): Shape[] {
+  return region.template ? region.shapes.slice(bubbleShapes(region.template).length) : []
+}
 
 /** Is this one sweep of the brush along a line, not a scribble that fills a patch? A sweep is
  * not much longer than the box around it is across; a scribble goes back and forth inside it. */
@@ -212,8 +224,10 @@ export const useStore = create<State>((set, get) => {
         slot && slot.session === entry.session
           ? { ...state.slots, [entry.source]: { ...slot, pins: entry.pins, regions: entry.regions } }
           : state.slots
-      const current = slots[state.source]
+      const current = slots[entry.source]
       return {
+        // The step is taken back on the image it was made on, and shown there: redo then has the same to bring back.
+        source: state.slots[entry.source] ? entry.source : state.source,
         text: entry.text,
         caption: entry.caption,
         sfx: entry.sfx,
@@ -253,6 +267,7 @@ export const useStore = create<State>((set, get) => {
     recentMarks: ['♥', '★', '✦', '♪'],
     stamp: { shape: 'oval', tail: 'down-left', fill: 'light' },
     paint: { kind: 'text', look: 'bar' },
+    settled: 0,
     busy: false,
     status: '',
     warning: false,
@@ -287,6 +302,8 @@ export const useStore = create<State>((set, get) => {
     },
 
     hostOpened: async (image, node) => {
+      opened += 1
+      const mine = opened // the host says it on READY and on every opening: only the latest call's answer counts
       set({ hostImage: image, error: null })
       if (node) {
         // What the node holds wins over what the page had: its widgets may have been changed by hand.
@@ -325,9 +342,16 @@ export const useStore = create<State>((set, get) => {
         try {
           // The host keeps the images of the last generation as they were before any lettering.
           const answer = await api.lastGeneration(image.tab, image.index, image.count, held?.origin, held?.session)
+          if (mine !== opened) return // a newer opening has taken over
           if ('same' in answer) {
-            // The image that is already open: what was placed and drawn on it stays.
-            set({ busy: false })
+            // The image that is already open: what was placed and drawn on it stays, but in ComfyUI
+            // the node's layout may have been changed outside the editor, and that one wins.
+            set((state) => ({
+              busy: false,
+              slots: state.slots.generation && node
+                ? { ...state.slots, generation: { ...state.slots.generation, pins: node.layout.pins, regions: node.layout.regions } }
+                : state.slots,
+            }))
             await get().render({ record: false })
             return
           }
@@ -346,6 +370,7 @@ export const useStore = create<State>((set, get) => {
           })
           created = await api.upload(blob, 'generation')
         }
+        if (mine !== opened) return
         set((state) => ({
           busy: false,
           region: null,
@@ -390,8 +415,8 @@ export const useStore = create<State>((set, get) => {
     },
 
     setOpen: (id, value) => set((state) => ({ open: { ...state.open, [id]: value } })),
-    setShowOriginal: (value) => set({ showOriginal: value }),
-    setShowFrames: (value) => set({ showFrames: value }),
+    setShowOriginal: (value) => set({ showOriginal: value, nudge: null }),
+    setShowFrames: (value) => set({ showFrames: value, nudge: null }),
 
     moveEffects: () => {
       const current = Number(get().settings.sfx_seed) || 0
@@ -421,14 +446,21 @@ export const useStore = create<State>((set, get) => {
     },
 
     // A drawing tool taken up, or an area picked: the part of the panel that goes with them unfolds.
-    setTool: (tool) => set((state) => ({ tool, selected: null, open: tool === 'off' ? state.open : { ...state.open, areas: true } })),
+    // A drag of an area under way has no end to wait for once the tool changes: its picture goes with it.
+    setTool: (tool) => set((state) => ({ tool, selected: null, nudge: null, open: tool === 'off' ? state.open : { ...state.open, areas: true } })),
     setBrush: (brush) => set({ brush }),
     pickRegion: (id) => set((state) => ({ region: id, open: id === null ? state.open : { ...state.open, areas: true } })),
     setNudge: (nudge) => set({ nudge }),
     setHover: (id) => set({ hover: id }),
     useMark: (symbol) => set((state) => ({ recentMarks: [symbol, ...state.recentMarks.filter((mark) => mark !== symbol)].slice(0, 4) })),
     setStamp: (change) => set((state) => ({ stamp: { ...state.stamp, ...change } })),
-    setPaint: (change) => set((state) => ({ paint: { ...state.paint, ...change } })),
+    setPaint: (change) =>
+      set((state) => {
+        const kind = change.kind ?? state.paint.kind
+        // Another kind starts on its own first look; a look given with it (or alone) wins.
+        const look = change.look ?? (change.kind ? firstLook(change.kind) : undefined) ?? state.paint.look
+        return { paint: { kind, look } }
+      }),
 
     addBubble: (box) => {
       const state = get()
@@ -447,7 +479,8 @@ export const useStore = create<State>((set, get) => {
       const region = slot?.regions.find((candidate) => candidate.id === id)
       if (!region || !region.template) return
       const template = { ...region.template, ...change }
-      get().changeRegion(id, { template, shapes: bubbleShapes(template) })
+      // What was painted or rubbed out on the bubble stays: only its own outline is drawn again.
+      get().changeRegion(id, { template, shapes: [...bubbleShapes(template), ...extraShapes(region)] })
     },
 
     moveRegion: (id, dx, dy) => {
@@ -484,7 +517,13 @@ export const useStore = create<State>((set, get) => {
           box: [cx - ((x1 - x0) / 2) * factor, cy - ((y1 - y0) / 2) * factor, cx + ((x1 - x0) / 2) * factor, cy + ((y1 - y0) / 2) * factor] as [number, number, number, number],
           angle: (region.template.angle ?? 0) + turn,
         }
-        get().changeRegion(id, { ...change, template, shapes: bubbleShapes(template) })
+        // What was painted on the bubble goes with it, larger or smaller and turned as it is.
+        const extra = extraShapes(region).map((shape) =>
+          shape.type === 'polygon'
+            ? { ...shape, points: turned(shape.points, cx, cy, turn, factor) }
+            : { ...shape, points: turned(shape.points, cx, cy, turn, factor), width: Math.max(2, shape.width * factor) },
+        )
+        get().changeRegion(id, { ...change, template, shapes: [...bubbleShapes(template), ...extra] })
         return
       }
       const cx = (box[0] + box[2]) / 2
@@ -526,7 +565,7 @@ export const useStore = create<State>((set, get) => {
         const written = kind === 'text' || kind === 'sfx'
         regions = [
           ...slot.regions,
-          { id, kind, shapes: [shape], text: '', fill: 'none', follow: written && isLine(shape), ...(kind === 'censor' ? { look } : {}) },
+          { id, kind, shapes: [shape], text: '', fill: 'none', follow: written && isLine(shape), ...(LOOKS[kind] ? { look } : {}) },
         ]
       }
       set({ region: id, slots: { ...state.slots, [state.source]: { ...slot, regions } } })
@@ -560,6 +599,8 @@ export const useStore = create<State>((set, get) => {
       const slot = state.slots[state.source]
       const region = slot?.regions.find((candidate) => candidate.id === id)
       if (!slot || !region) return
+      // The outline of a bubble made from a template is its template's, changed with its shape and tail: not a stroke to take back.
+      if (region.template && region.shapes.length <= bubbleShapes(region.template).length) return
       const shapes = region.shapes.slice(0, -1)
       if (!shapes.some((shape) => shape.type !== 'erase')) {
         get().removeRegion(id)
@@ -579,20 +620,24 @@ export const useStore = create<State>((set, get) => {
     },
 
     render: async (options) => {
-      // Kept outside the call: a render that waits for the one under way is run again without its arguments.
-      if (options?.record === false) suppressRecord = true
+      const record = options?.record !== false
       const state = get()
       const slot = state.slots[state.source]
       if (!slot) return
       if (rendering) {
+        // Run again when the one under way is done, and record that run if anyone who asked for it wanted it recorded.
         renderAgain = true
+        queuedRecord = queuedRecord === null ? record : queuedRecord || record
         return
       }
+      // Kept outside the call: only now is it this render that is not recorded.
+      if (!record) suppressRecord = true
       const { text, caption, sfx, settings, source } = state
       const signature = JSON.stringify([text, caption, sfx, settings, slot.pins, slot.regions])
       if (signature === slot.applied) {
         replaying = false
         suppressRecord = false
+        set((now) => ({ settled: now.settled + 1 }))
         return
       }
       if (!replaying && !suppressRecord && slot.applied !== '') {
@@ -655,9 +700,12 @@ export const useStore = create<State>((set, get) => {
         fail(error)
       } finally {
         rendering = false
+        set((now) => ({ settled: now.settled + 1 }))
         if (renderAgain) {
+          const again = queuedRecord ?? true
           renderAgain = false
-          void get().render()
+          queuedRecord = null
+          void get().render({ record: again })
         }
       }
     },
