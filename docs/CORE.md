@@ -75,7 +75,10 @@ In any text, `*word*` makes a word bigger (by `EMPHASIS_SCALE`, 1.3), and the ch
 | `bubble_mood`, `caption_mood`, `sfx_mood` | `calm`, `calm`, `shout` | A `MOODS` name. |
 | `caption_extras`, `sfx_extras` | `none` | An `EXTRAS` name: marks scattered around. |
 | `caption_bubble` | `none` | A `BUBBLE_SHAPES` name: draw a bubble for the caption. |
-| `caption_bubble_theme`, `caption_tail` | `light`, `none` | `BUBBLE_THEMES`, `TAILS`. |
+| `caption_bubble_theme`, `caption_tail` | `light`, `none` | `BUBBLE_THEMES`, `TAILS`. `BUBBLE_SHAPES` are `none`, `oval`, `box`, `cloud`, `burst`, `thought`, `wavy`, `jagged`, `dashed`. The tail `custom` points where `caption_tail_angle` says. |
+| `caption_tail_angle` | `45.0` | With `caption_tail` `custom`: degrees, 0 points right, 90 down (the screen's clockwise). |
+| `caption_bubble_color`, `caption_bubble_color2` | `auto` | The fill of the caption's bubble, and the color a gradient from it fades to. `auto` is the theme's own fill; the text takes dark or light ink to suit a fill of your own. |
+| `gradient_angle` | `0.0` | Degrees, for every gradient (a palette's, `text_color2`, `sfx_color2`, the bubble fill): 0 runs top to bottom, 90 left to right. 0 is drawn exactly as before. |
 | `uppercase` | `True` | Capital letters. |
 | `bubble_size` | `9.0` | Bubble text: the largest font size tried, % of image height. |
 | `bubble_min_size` | `1.5` | The smallest size still readable, % of image height. |
@@ -134,7 +137,9 @@ Every item has `kind`, `text`, `size` (font size in pixels) and `lines` (the tex
 | `path` | Text along a brush stroke | `region:<id>` | `region`, `path` (the smoothed centre line), `voice`, `fill` |
 | `mark` | One mark standing in a hand-drawn area | `region:<id>` | `region`, `cx`, `cy`, `size` (its side), `mark` (the shape name), `color`, `rotation` |
 
-A censor region adds no item: `draw()` covers the art from `scene["regions"]` before anything is lettered, and `info["censored"]` counts them.
+A censor, tone, lines or frame region adds no item: `draw()` lays them on the art from `scene["regions"]` before anything is lettered, and `info["censored"]` and `info["decorated"]` count them.
+
+An image with transparency (`has_alpha()`) is lettered on its colors and comes back with its own alpha; `upright()` turns a photo the way its EXIF orientation says (the editor and the command line do it on opening). A `placement` that is none of `PLACEMENTS` is read as `auto`.
 
 A sound effect that belongs to a region carries `"region": "<region id>"`, and its `index` starts at `1000` (`REGION_SFX`): adding or removing an ordinary effect does not change how the effects of regions are drawn.
 
@@ -180,7 +185,7 @@ The round trip the editor makes: read an item from the scene, send back a pin wi
 ```python
 regions = [{
     "id": "a",
-    "kind": "text",                       # "text" | "sfx" | "keepout" | "censor" | "mark"
+    "kind": "text",                       # "text" | "sfx" | "keepout" | "censor" | "mark" | "tone" | "lines" | "frame"
     "text": "Not one more step.",
     "fill": "light",                      # "none" | "light" | "dark"; kind "text" only
     "shapes": [{"type": "polygon", "points": [[600, 880], [860, 880], [860, 1080], [600, 1080]]}],
@@ -192,8 +197,9 @@ regions = [{
 | Key | Meaning |
 |---|---|
 | `kind` | `text`: the text is fitted into the area as into a bubble. `sfx`: the text is one sound effect, sized to the area and put in its middle. `keepout`: nothing placed automatically may land there. `censor`: the art under the area is covered, see `look`. `mark`: one mark (a character of the picker, `render.SYMBOLS`) stands in the area: its `text` holds it, the first one found is used, and a text with none draws nothing. |
+| `tone`, `lines`, `frame` | Painted on the art with the censors, in the order drawn (module `painting.py`). `tone`: a screen tone, `look` `dots`, `hatch`, `cross` or `fade` (dots that grow along the pattern's direction); `scale` is its pitch, `rotation` its angle in degrees. `lines`: `focus` (rays in towards the middle, which stays clear; `scale` is how many) or `speed` (streaks along `rotation`). `frame`: a border along the outline, `border`, `double` or `dark` (the inside darkened, a light border); `scale` is the border's width. All three take a `color` (default black) and none takes text. `info["decorated"]` counts them. |
 | `look` | `censor` only: `bar` (black, the default), `white`, `mosaic` (squares of one color) or `blur`. `scale` is the strength of a mosaic or a blur: the size of its squares, the reach of its blur. A censor is drawn on the art before any lettering, so text and marks stay on top of it; nothing placed automatically lands on it. A scene with a censor and nothing else is not empty. |
-| `color` | `mark` only: `#RRGGBB`. Without it the mark is white with a dark outline; with it, the outline is dark on a light color and light on a dark one. |
+| `color` | `mark`, `tone`, `lines`, `frame`: `#RRGGBB`. A mark without it is white with a dark outline; with it, the outline is dark on a light color and light on a dark one. |
 | `fill` | `none`: the text gets the caption's outline. `light` / `dark`: the area is painted as a bubble first. |
 | `shapes` | What the area is made of, in the order it was drawn. Up to 200 shapes, 4000 points each. |
 | `rotation` | Tilt of the text or effect, degrees, counter-clockwise, -180..180. Without it an effect is tilted at random. |
@@ -289,7 +295,7 @@ The environment variable `SDCL_PERSON_MODEL` points at any other file. The small
 `fonts.list_fonts()` returns `{display name: path}`; `font_names()` the names in list order:
 
 1. the user's own files in `fonts/` (`.ttf`, `.otf`, `.ttc`), git-ignored;
-2. the sixteen bundled fonts in `fonts/bundled/`;
+2. the twenty-six bundled fonts in `fonts/bundled/`;
 3. a few comic-looking system fonts, when installed.
 
 The display name is read from the font's name table. `font_sample(style, text, size)` renders a preview strip.

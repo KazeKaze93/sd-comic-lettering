@@ -22,7 +22,7 @@ flowchart TB
   subgraph shared["Shared by both hosts"]
     UI["Editor page (React)<br/>ui/src, built into ui/dist"]
     Web["HTTP layer<br/>comic_lettering/web.py"]
-    Core["Core<br/>comic_lettering/core.py, detect.py,<br/>render.py, people.py, fonts.py"]
+    Core["Core<br/>comic_lettering/core.py, detect.py,<br/>render.py, painting.py, people.py, fonts.py"]
   end
   A1111 -- "iframe + postMessage" --> UI
   Comfy -- "iframe + postMessage" --> UI
@@ -51,6 +51,7 @@ sd-comic-lettering/
 │   ├── core.py                 letter(), arrange(), draw(); placement of every kind of text
 │   ├── detect.py               finding bubbles, erasing letters, edge energy
 │   ├── render.py               fonts to pixels: layout, marks, palettes, moods, bubble shapes
+│   ├── painting.py             tones, speed and focus lines, frames: what is laid on the art under the lettering
 │   ├── people.py               optional character mask (ultralytics)
 │   ├── fonts.py                font discovery: fonts/, fonts/bundled/, system fonts
 │   ├── web.py                  settings, sessions and the HTTP routes
@@ -146,7 +147,7 @@ Gradio is used for exactly two things: the hidden "to gallery" round trip and th
 
 The page's files are served by a route of their own, `/comic_lettering/static/`, and are deliberately **not** inside `WEB_DIRECTORY`: ComfyUI loads every `.js` file in that folder as an extension script and would run the editor's bundle on its own page.
 
-**`comfy_nodes.py`** defines `ComicLettering`: 49 required inputs (the three texts and the look), the optional `layout` string, four more optional inputs after it (`bubble_stroke_width` and `bubble_stroke_color`, the outline of text on a bubble fill, then `text_color2` and `sfx_color2`, the bottom of a gradient) and the hidden `unique_id`. A saved workflow keeps widget values by position, so a new input goes at the very end, after `layout`: put before it, it would take an old workflow's layout string as its own value. On each run it:
+**`comfy_nodes.py`** defines `ComicLettering`: 49 required inputs (the three texts and the look), the optional `layout` string, eight more optional inputs after it (`bubble_stroke_width` and `bubble_stroke_color`, the outline of text on a bubble fill, then `text_color2` and `sfx_color2`, the bottom of a gradient, and `gradient_angle`, `caption_bubble_color`, `caption_bubble_color2`, `caption_tail_angle`) and the hidden `unique_id`. A saved workflow keeps widget values by position, so a new input goes at the very end, after `layout`: put before it, it would take an old workflow's layout string as its own value. On each run it:
 
 1. stores the first frame under the tab name `node:<unique_id>`, so the editor can fetch it;
 2. reads pins and regions from `layout`;

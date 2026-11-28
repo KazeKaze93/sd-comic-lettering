@@ -242,7 +242,7 @@ Bubbles, the caption and sound effects each have a look of their own, set in the
 
 **Colors of your own.** With `Colors` set to `custom`, the section's `More…` shows its colors. Each has a swatch and a switch: `auto` leaves the color to the script, `pick…` opens the system's color picker. The text color is one setting for the bubbles and the caption, and its label says so.
 
-**A gradient for the letters.** Under the text color, `Gradient to` is the color the letters fade to, top to bottom of each text. Leave it on `auto` for one flat color. Bubbles and the caption share it as they share the text color; sound effects have their own. The presets `gold`, `candy` and `ice` have gradients ready-made.
+**A gradient for the letters.** Under the text color, `Gradient to` is the color the letters fade to, top to bottom of each text. Leave it on `auto` for one flat color. Bubbles and the caption share it as they share the text color; sound effects have their own. The presets `gold`, `candy` and `ice` have gradients ready-made. `Gradient angle, °` in `All text` turns every gradient: 0 runs top to bottom, 90 left to right, 180 bottom to top.
 
 **An outline for bubble text.** Text on a bubble can get an outline: `Outline width` in `Bubbles` › `More…`. It helps colored text stand out from the bubble.
 
@@ -253,9 +253,12 @@ The caption has a few more lists:
 | List | What it does |
 |---|---|
 | **Position** | `auto`, `top`, `bottom`, `center` or a corner. With `auto` the script tries a band at the top or bottom, then a block in a corner, then the same a little smaller, and takes the first that is clear of bubbles and characters. |
-| **Put in a bubble** | Draws a bubble for the caption: `oval`, `box`, `cloud`, `burst` or `thought` (a cloud whose tail is small circles). |
+| **Put in a bubble** | Draws a bubble for the caption: `oval`, `box`, `cloud`, `burst`, `thought` (a cloud whose tail is small circles), `wavy` (an outline that shakes), `jagged` (a shout of thin spikes) or `dashed` (a whisper). |
 | **Bubble color** | `light`: white with a dark outline. `dark`: black, with the outline and text in the chosen colors. |
-| **Tail** | Which way the tail points, or none. |
+| **Tail** | Which way the tail points, or none. `custom` aims it at any angle with `Tail direction, °` (0 points right, 90 down). |
+| **Bubble fill**, **Fill gradient to** | In `Bubbles` › `More…` of the caption, with a bubble drawn: a fill color of your own, and a second color it fades to (`Gradient angle, °` turns it). The text takes dark or light ink to suit the fill. |
+
+![The bubble shapes of a caption](docs/images/bubble-shapes.png)
 
 The last two appear once a bubble shape is chosen.
 
@@ -298,9 +301,15 @@ With the Brush, paint the place where text should go; the same field opens besid
 
 ### Marks and covers
 
-With the brush in hand, the section first asks what the area will be: `Text`, `Effect`, `Mark`, `Censor` or `Keep out`. Paint a bar over a detail to cover it, or paint a small blob where a mark goes (a drop of sweat, a pair of hearts, a flash) and pick the mark from the bar of marks in the field that opens: the mark takes the size and the place of what you painted, and `Size, %` and `Tilt, °` change it. Marks of every kind can also stand around a caption or an effect (`Marks around`), now with `tremble lines` and `speed lines`.
+With the brush in hand, the section first asks what the area will be: `Text`, `Effect`, `Mark`, `Censor`, `Tone`, `Lines`, `Window` or `Keep out`. Paint a bar over a detail to cover it, or paint a small blob where a mark goes (a drop of sweat, a pair of hearts, a flash) and pick the mark from the bar of marks in the field that opens: the mark takes the size and the place of what you painted, and `Size, %` and `Tilt, °` change it. Marks of every kind can also stand around a caption or an effect (`Marks around`), now with `tremble lines` and `speed lines`.
 
 The marks the picker offers are in groups; `Faces and motion` holds the newest: a pair of heart eyes, rolled-up eyes, a tongue, drool, tremble lines, speed lines and a flash.
+
+![The new marks](docs/images/new-marks.png)
+
+A cover, a tone, lines and a window are painted on the art under the lettering, so text and marks stay on top of them, and the script keeps its own text off them:
+
+![Covers, tones, lines and windows](docs/images/painted-areas.png)
 
 ### The picked area and the others
 
@@ -308,7 +317,11 @@ Click an area with the Arrow, or click its row, to pick it. The field with its t
 
 | On the card | What it does |
 |---|---|
-| `Text` / `Effect` / `Mark` / `Censor` / `Keep out` | What the area is for. `Text`: the text is fitted in, as large as the shape allows. `Effect`: the text is one sound effect, sized to the area and put in its middle. `Mark`: one mark stands in the area, as large as it. `Censor`: the art under the area is covered. `Keep out`: nothing the script places lands there; use it to protect a face or a detail. |
+| `Text` / `Effect` / `Mark` / `Censor` / `Tone` / `Lines` / `Window` / `Keep out` | What the area is for, from a list. `Text`: the text is fitted in, as large as the shape allows. `Effect`: the text is one sound effect, sized to the area and put in its middle. `Mark`: one mark stands in the area, as large as it. `Censor`: the art under the area is covered. `Tone`: a screen tone lies on it. `Lines`: speed or focus lines. `Window`: a framed area, for an inset or a cutaway. `Keep out`: nothing the script places lands there; use it to protect a face or a detail. |
+| `Dots` / `Lines` / `Cross` / `Fade`, `Dot size, %`, `Angle, °` | For `Tone`: dots in rows, hatching, cross-hatching, or dots that grow along the angle; how coarse it is, and which way it runs. |
+| `Focus` / `Speed`, `Density, %`, `Angle, °` | For `Lines`: rays that run in towards the middle of the area and leave it clear, or streaks along an angle. |
+| `Border` / `Double` / `Dark`, `Border width, %` | For `Window`: a thin border, two lines with white between, or the inside darkened with a light border. |
+| `Color` | For `Tone`, `Lines` and `Window`: the ink; `auto` is black. |
 | `Black` / `White` / `Mosaic` / `Blur`, `Strength, %` | For `Censor`: a flat bar, or a mosaic or a blur whose squares or reach grow with the strength. The cover lies on the art, under any lettering. |
 | `Mark color` | For `Mark`: `auto` is white with a dark outline, or pick a color. The mark itself is picked from the bar of marks in the field on the image. |
 | Shape and `Tail` | For a ready-made bubble: its shape and tail can still be changed. |
@@ -446,7 +459,7 @@ Where the effects land is not a number to set: `Shuffle` in the section's header
 
 ## Fonts
 
-Sixteen fonts ship in `fonts/bundled/`, taken from [google/fonts](https://github.com/google/fonts). Their licenses (SIL Open Font License 1.1 or Apache 2.0) are in `fonts/bundled/licenses/`.
+Twenty-six fonts ship in `fonts/bundled/`, taken from [google/fonts](https://github.com/google/fonts). Their licenses (SIL Open Font License 1.1 or Apache 2.0) are in `fonts/bundled/licenses/`.
 
 ![The bundled fonts](docs/fonts.png)
 
@@ -477,7 +490,7 @@ Your own `.ttf` / `.otf` files go into `fonts/`: they are listed first and are g
 | The editor looks old after an update | Hard-refresh the page (Ctrl+F5). |
 | A line of `Bubbles` shows `cap` or `—` | It fitted no bubble. Shorten it, lower `Smallest font, %`, give the line a size of its own (`[6]` at its start), or put a bubble of your own where it should go. |
 | `the line breaks typed with "\|" do not fit` | Your lines would need a font below `Smallest font, %`, so the text was wrapped automatically. Break the longest line once more, or put a size at the start of the line (`[6]`) to keep the breaks at any size. |
-| `The font "Bangers" has no letters for …, so "Comic Relief Bold" was used` | The chosen font has no glyphs for letters of your text (Cyrillic is missing in `Bangers`, `Chewy`, `Comic Neue Bold`, `Creepster`, `Gloria Hallelujah`, `Luckiest Guy`, `Patrick Hand`, `Permanent Marker` and `MV Boli`). The default font drew that kind of text instead. Pick a font that has them, or ignore it. If even that font lacks the letters, they are drawn as empty boxes and the note says so. |
+| `The font "Bangers" has no letters for …, so "Comic Relief Bold" was used` | The chosen font has no glyphs for letters of your text (Cyrillic is missing in `Bangers`, `Bebas Neue`, `Boogaloo`, `Bubblegum Sans`, `Chewy`, `Comic Neue Bold`, `Creepster`, `Gloria Hallelujah`, `Gochi Hand`, `Londrina Solid`, `Londrina Solid Black`, `Luckiest Guy`, `Patrick Hand`, `Permanent Marker` and `MV Boli`). The default font drew that kind of text instead. Pick a font that has them, or ignore it. If even that font lacks the letters, they are drawn as empty boxes and the note says so. |
 | The marks on the bars are plain characters, some in color | The host was not restarted after the update: restart it. |
 | ComfyUI: `The node has no image yet` | Run the workflow once first: the editor shows the image the node last received. |
 
