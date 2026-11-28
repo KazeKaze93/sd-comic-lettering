@@ -347,6 +347,8 @@ def draw(image, scene):
 
 
 REGION_SFX = 1000  # the sound effects of regions are numbered from here
+BLACK_BODY = (10, 10, 10)             # the fill of a "black" bubble, and its outline
+DARK_FILLS = ("dark", "black")        # bubble fills the text is light on
 REGION_KINDS = ("text", "sfx", "keepout", "censor", "mark", "tone", "lines", "frame")
 PAINTED = ("censor", "tone", "lines", "frame")  # regions that are painted on the art, under the lettering
 TEXTLESS = ("keepout",) + PAINTED               # regions that carry no text
@@ -494,7 +496,7 @@ def _regions(regions):
 
         clean.append({"id": str(region.get("id") or number)[:40], "kind": kind, "shapes": shapes[:200],
                       "text": "" if kind in TEXTLESS else text.replace("\r", "").strip(),
-                      "fill": region.get("fill") if kind == "text" and region.get("fill") in ("light", "dark") else "none",
+                      "fill": region.get("fill") if kind == "text" and region.get("fill") in ("light", "dark", "black") else "none",
                       "rotation": number_of("rotation", -180.0, 180.0, None), "scale": number_of("scale", 0.2, 4.0, 1.0),
                       "follow": kind in ("text", "sfx") and region.get("follow") is True,
                       "flip": region.get("flip") is True,
@@ -663,9 +665,9 @@ def _draw_along(image, item, mask, style, accent):
     each slice is set on the line, turned the way the line runs there."""
     size, voice_name = item["size"], item["voice"]
     if voice_name == "bubble":
-        image = _paint_area(image, mask, item["fill"] == "dark")
+        image = _paint_area(image, mask, item["fill"])
         pal = palette(style, "bubble", accent)
-        dark = item["fill"] == "dark"
+        dark = item["fill"] in DARK_FILLS
         plain = (255, 255, 255) if dark else (0, 0, 0)
         ink = (pal["fill"] if dark else pal["ink"]) if pal else _own_color(style, "bubble", style.text_color, plain)
         paint = _fill_paint(style, ink, size, not dark, _own_second(style, "bubble", style.text_color2))
@@ -710,9 +712,13 @@ def _draw_along(image, item, mask, style, accent):
     return Image.alpha_composite(image.convert("RGBA"), bent)
 
 
-def _paint_area(image, mask, dark):
-    """Paint a region as a bubble: a body with an outline around it."""
-    body, line = ((14, 14, 18), (245, 245, 245)) if dark else ((250, 250, 250), (15, 15, 15))
+def _paint_area(image, mask, fill):
+    """Paint a region as a bubble: a body with an outline around it. fill: "light", "dark" (a
+    light outline) or "black" (an outline of the body's own color, so none shows)."""
+    if fill == "black":
+        body, line = BLACK_BODY, BLACK_BODY
+    else:
+        body, line = ((14, 14, 18), (245, 245, 245)) if fill == "dark" else ((250, 250, 250), (15, 15, 15))
     wide = max(2, int(round(0.004 * image.height)))
     edge = Image.fromarray((ndi.binary_dilation(mask, iterations=wide) * 255).astype(np.uint8))
     fill = Image.fromarray((mask * 255).astype(np.uint8))
@@ -729,8 +735,8 @@ def _draw_region(image, item, mask, style, accent):
         look.rotation = item.get("rotation", look.rotation)
         paint = _paint(style, "caption", pal, size, look.font)
         return paste_centered(image, render_block(_lines(item), size, look, paint), item["cx"], item["cy"])
-    dark = item["fill"] == "dark"
-    image = _paint_area(image, mask, dark)
+    dark = item["fill"] in DARK_FILLS
+    image = _paint_area(image, mask, item["fill"])
     pal = palette(style, "bubble", accent)
     plain = (255, 255, 255) if dark else (0, 0, 0)
     ink = (pal["fill"] if dark else pal["ink"]) if pal else _own_color(style, "bubble", style.text_color, plain)
@@ -918,6 +924,16 @@ def _own_second(style, which, value):
     if getattr(style, which + "_colors", "auto") != "custom":
         return None
     return _optional_color(value)
+
+
+def _marks_paint(style, paint):
+    # type: (Style, Paint) -> Paint
+    """The paint the marks around a text are drawn with: the text's own, or a color of your own
+    (style.extras_color) with an outline that parts it from the art."""
+    color = _optional_color(style.extras_color)
+    if color is None:
+        return paint
+    return Paint(color, (0, 0, 0) if _brightness(color) > 128 else (255, 255, 255))
 
 
 def _optional_color(value):
@@ -1335,7 +1351,7 @@ def _draw_caption(image, item, style, pal, precious):
     size = item["size"]
     paint = _paint(style, "caption", pal, size, look.font)
     layer = render_block(_lines(item), size, look, paint)
-    layer = decorate(layer, EXTRAS.get(style.caption_extras), size, paint, style.seed, precious,
+    layer = decorate(layer, EXTRAS.get(style.caption_extras), size, _marks_paint(style, paint), style.seed, precious,
                      (item["cx"], item["cy"]))
     return paste_centered(image, layer, item["cx"], item["cy"])
 
@@ -1538,14 +1554,16 @@ def _draw_balloon(image, item, style, pal, precious):
     look = _fill_look(style, "caption")
     lines, size, x, y = _lines(item), item["size"], item["x"], item["y"]
     fill_mask, outline, bx, by = _balloon_shape(lines, size, look, style)
-    dark = style.caption_bubble_theme == "dark"
+    black = style.caption_bubble_theme == "black"           # black, with no outline to be seen
+    dark = style.caption_bubble_theme in ("dark", "black")
     own_fill = _optional_color(style.caption_bubble_color)   # a fill of your own: the theme only picks the rest
     fill_to = _optional_color(style.caption_bubble_color2)
-    body = own_fill or ((14, 14, 18) if dark else (250, 250, 250))
+    body = own_fill or (BLACK_BODY if black else (14, 14, 18) if dark else (250, 250, 250))
     light = _brightness(body) > 128 if own_fill else not dark  # is the text on a light fill?
     if dark:
-        line = pal["fill"] if pal else _own_color(style, "caption", style.text_color, (255, 255, 255))
-        ink = pal["ink"] if pal and light else (0, 0, 0) if light else line
+        letters = pal["fill"] if pal else _own_color(style, "caption", style.text_color, (255, 255, 255))
+        line = body if black else letters
+        ink = pal["ink"] if pal and light else (0, 0, 0) if light else letters
     else:
         line = (15, 15, 15)
         ink = pal["ink"] if pal else _own_color(style, "caption", style.text_color, (0, 0, 0))
@@ -1557,7 +1575,7 @@ def _draw_balloon(image, item, style, pal, precious):
     if style.caption_bubble_glow > 0:
         glow = pal["fill"] if pal else _own_color(style, "caption", style.text_color, (255, 255, 255) if dark else line)
         bubble = glow_around(bubble, outline, glow, GLOW_REACH * size * style.caption_bubble_glow)
-    marks = Paint(pal["fill"] if pal else (255, 255, 255), line if not dark else body)
+    marks = _marks_paint(style, Paint(pal["fill"] if pal else (255, 255, 255), line if not dark else body))
     shown = decorate(bubble, EXTRAS.get(style.caption_extras), size, marks, style.seed, precious, center)
     image = paste_centered(image, shown, center[0], center[1])
     paint = _fill_paint(style, ink, size, light, _own_second(style, "caption", style.text_color2))
@@ -1816,5 +1834,5 @@ def _draw_sfx(image, item, static, taken, style, pal, width, height):
     plain = [ch for ch in word if not ch.isspace() and ch != "*"]
     kind = None if plain and all(ch in SYMBOLS for ch in plain) else EXTRAS.get(style.sfx_extras)
     # Marks keep off the characters, the bubbles and the room of earlier effects.
-    layer = decorate(layer, kind, size, paint, seed, static | taken, (cx, cy))
+    layer = decorate(layer, kind, size, _marks_paint(style, paint), seed, static | taken, (cx, cy))
     return paste_centered(image, layer, cx, cy)

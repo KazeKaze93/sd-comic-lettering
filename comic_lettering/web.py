@@ -108,6 +108,7 @@ DEFAULTS = {
     "caption_bubble_color": "auto", "caption_bubble_color2": "auto",  # the fill of the caption's bubble, and its gradient
     "caption_tail_angle": 45.0,                   # the tail "custom": 0 points right, 90 down
     "drip": 0.0, "caption_bubble_glow": 0.0,      # drips from the letters; a glow round the caption's bubble
+    "extras_color": "auto",                       # the color of the marks around a caption or an effect
     "stroke_color": "auto", "stroke_width": 0.12, "shadow": 0.5, "jitter": 0.3, "arc": 0.0,
     "bubble_stroke_color": "auto", "bubble_stroke_width": 0.0,  # 0: no outline, the look of before
     "rotation": 0.0, "soften": 0.4, "grain": 0.0, "opacity": 1.0, "margin": 0.08,

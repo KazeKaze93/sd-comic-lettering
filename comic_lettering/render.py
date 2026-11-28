@@ -49,6 +49,8 @@ MOODS = {
     "shout": dict(jitter=0.5, size_jitter=0.45, line_tilt=5.0, line_shift=0.25, line_spacing=1.05, rough=0.15),
     "shaky": dict(jitter=2.2, size_jitter=0.4, line_tilt=3.0, line_shift=0.15, line_spacing=1.1, rough=0.5),
     "rough": dict(jitter=0.3, size_jitter=0.1, line_tilt=1.0, line_shift=0.05, line_spacing=1.05, rough=1.3),
+    # Hand-lettered for a scream: letters of different sizes, lines tilted and staggered, torn edges.
+    "scream": dict(jitter=0.35, size_jitter=0.4, line_tilt=6.0, line_shift=0.3, line_spacing=0.95, rough=0.6),
     "custom": None,
 }
 
@@ -67,7 +69,9 @@ PALETTES = {
     "custom": "custom",
 }
 
-BUBBLE_SHAPES = ["none", "oval", "box", "cloud", "burst", "thought", "wavy", "jagged", "dashed", "drip"]
+BUBBLE_SHAPES = ["none", "oval", "box", "cloud", "burst", "thought", "wavy", "jagged", "dashed", "drip", "torn"]
+TORN_STEP = 0.55        # of the font size: the distance between the points along the edge of a torn box
+TORN_SPIKE = (0.06, 0.32)  # of the font size: how far a spike of a torn box reaches out, the least and the most
 DRIP_GAP = 0.2         # of the font size: the least room between two drips
 DRIP_CHANCE = 0.1      # per candidate pixel of a letter's underside, times (0.3 + amount)
 DRIP_LENGTH = (0.2, 0.8)   # of the font size, times (0.4 + amount)
@@ -84,7 +88,7 @@ DASH_SHARE = 0.55   # of each turn that is a dash, not a gap
 # The tail of a thought bubble: small circles leading away from it. Each is
 # (distance from the bubble's edge, share of the tail's length; radius, share of the font size).
 THOUGHT_DOTS = ((0.2, 0.34), (0.6, 0.23), (0.95, 0.14))
-BUBBLE_THEMES = ["light", "dark"]
+BUBBLE_THEMES = ["light", "dark", "black"]  # "black": black with no outline to be seen, light letters
 TAILS = {"none": None, "down-left": (-0.6, 1.0), "down": (0.0, 1.0), "down-right": (0.6, 1.0),
          "left": (-1.0, 0.25), "right": (1.0, 0.25), "up-left": (-0.6, -1.0), "up": (0.0, -1.0),
          "up-right": (0.6, -1.0), "custom": None}  # "custom": the direction is Style.caption_tail_angle
@@ -105,7 +109,8 @@ class Style(object):
                  caption_tail="none", size_jitter=0.0, line_tilt=0.0, line_shift=0.0,
                  rough=0.0, bubble_stroke_width=0.0, bubble_stroke_color="auto",
                  text_color2="auto", sfx_color2="auto", gradient_angle=0.0, caption_bubble_color="auto",
-                 caption_bubble_color2="auto", caption_tail_angle=45.0, drip=0.0, caption_bubble_glow=0.0):
+                 caption_bubble_color2="auto", caption_tail_angle=45.0, drip=0.0, caption_bubble_glow=0.0,
+                 extras_color="auto"):
         self.font = font
         self.uppercase = uppercase
         self.text_color = text_color      # "auto" or "#RRGGBB"; used by the "custom" colors
@@ -156,6 +161,7 @@ class Style(object):
         self.caption_tail_angle = caption_tail_angle        # degrees, with caption_tail "custom": 0 points right, 90 down
         self.drip = drip                  # 0..1: drips run down from the letters, none to many and long; every kind of text
         self.caption_bubble_glow = caption_bubble_glow  # 0..1: a glow of the outline's color round the caption's bubble
+        self.extras_color = extras_color  # "auto" (the text's color) or "#RRGGBB": the marks around a caption or an effect
 
 
 class Paint(object):
@@ -915,6 +921,23 @@ def _pad_tile(tile, grow):
     return padded
 
 
+def _torn_outline(cx, cy, a, b, size, rng):
+    # type: (float, float, float, float, int, random.Random) -> List[Tuple[float, float]]
+    """The points of a box that is torn along its edges: every other point is pushed out by a spike
+    of uneven length, the ones between a little in. a and b are the half sides."""
+    corners = [(cx - a, cy - b), (cx + a, cy - b), (cx + a, cy + b), (cx - a, cy + b)]
+    points = []
+    for (x0, y0), (x1, y1) in zip(corners, corners[1:] + corners[:1]):
+        length = math.hypot(x1 - x0, y1 - y0)
+        nx, ny = (y1 - y0) / length, -(x1 - x0) / length  # the way out of the box, for a walk clockwise
+        count = max(2, int(length / (size * TORN_STEP)))
+        for index in range(count):
+            t = (index + rng.uniform(-0.2, 0.2)) / count
+            push = size * rng.uniform(*TORN_SPIKE) if index % 2 == 0 else -size * rng.uniform(0.0, 0.08)
+            points.append((x0 + (x1 - x0) * t + nx * push, y0 + (y1 - y0) * t + ny * push))
+    return points
+
+
 def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
     """A drawn speech bubble around a text block.
 
@@ -922,7 +945,7 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
     where the center of the text goes.
     """
     rng = random.Random(seed * 31 + 5)
-    if kind == "box":
+    if kind in ("box", "torn"):
         a = text_w / 2.0 + size * 0.7
         b = text_h / 2.0 + size * 0.55
     else:
@@ -969,6 +992,8 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
             reach = (1.12 + rng.uniform(0.0, 0.3)) if index % 2 == 0 else (0.94 + rng.uniform(-0.04, 0.04))
             points.append((cx + a * reach * math.cos(angle), cy + b * reach * math.sin(angle)))
         draw.polygon(up(points), fill=255)
+    elif kind == "torn":  # a box with torn, spiky edges: the black caption boxes of a page
+        draw.polygon(up(_torn_outline(cx, cy, a, b, size, rng)), fill=255)
     elif kind == "drip":  # an oval with drips hanging from its underside, one of them let go
         draw.ellipse(up([(cx - a, cy - b), (cx + a, cy + b)]), fill=255)
         for index in range(BUBBLE_DRIPS):
