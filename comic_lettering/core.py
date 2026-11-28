@@ -14,7 +14,7 @@ from .detect import Bubble, detect_bubbles, edge_energy, erase_letters, luminanc
 from .fonts import DEFAULT_FONT, list_fonts, missing_glyphs
 from .people import person_mask
 from .render import (EXTRAS, MOODS, PALETTES, SYMBOLS, Paint, Style, _solid, block_size, bubble_shape,
-                     decorate, get_fonts, layout, layout_shaped, line_heights, parse_color,
+                     decorate, get_fonts, layout, layout_shaped, line_heights, mark_tile, parse_color,
                      parse_text, paste_centered, render_block, shape_score, stem_ratio, text_width)
 
 PLACEMENTS = ["auto", "top", "bottom", "center", "top-left", "top-right", "bottom-left",
@@ -129,7 +129,8 @@ def arrange(image, text="", caption="", spill=True, placement="auto", style=None
         lines.pop()
     caption = (caption or "").replace("\r", "").strip()
     effects = [line.strip() for line in (sfx or "").replace("\r", "").split("\n") if line.strip()]
-    if not lines and not caption and not numbers and not effects and not any(area["text"] for area in areas):
+    if not lines and not caption and not numbers and not effects and not any(area["text"] or area["kind"] == "censor"
+                                                                               for area in areas):
         scene["empty"] = True  # nothing asked for: draw() hands the image back untouched
         return scene
     style = _with_letters(style, [] if numbers else lines, caption, effects, areas, info["warnings"])
@@ -181,10 +182,15 @@ def arrange(image, text="", caption="", spill=True, placement="auto", style=None
     masks = _region_masks(areas, rgb.shape[1], rgb.shape[0], static, precious)
     held = []  # sound effects that belong to a region: (text, pin)
     for number, (area, mask) in enumerate(zip(areas, masks)):
+        if area["kind"] == "censor" and mask.any():
+            info["censored"] = info.get("censored", 0) + 1
         if numbers or not area["text"] or not mask.any():
             continue
         line = _stroke_line(area) if area.get("follow") else None
-        if line is not None:
+        if area["kind"] == "mark":
+            items.append(_place_mark(area, mask, number))
+            info["regions"] = info.get("regions", 0) + 1
+        elif line is not None:
             item = _place_along(area, line, number, style, accent)
             items.append(item)
             info["font_sizes"].append(item["size"])
@@ -287,7 +293,8 @@ def draw(image, scene):
     if scene["erase"]:
         for item in spoken:
             erase_letters(rgb, bubbles[item["bubble"]])
-    out = Image.fromarray(rgb)
+    areas = scene.get("regions") or []
+    out = _censor_areas(Image.fromarray(rgb), areas)  # under the lettering
     bubble_look = _fill_look(style)
     for item in spoken:
         ink = _bubble_ink(style, bubbles[item["bubble"]], palette(style, "bubble", accent))
@@ -297,7 +304,6 @@ def draw(image, scene):
                              item["cx"], item["cy"])
     # The marks around a text keep off the same things the placement kept off.
     static, precious, _ = _obstacles(rgb, bubbles, scene["people"])
-    areas = scene.get("regions") or []
     masks = _region_masks(areas, width, height, static, precious)
     taken = np.zeros(rgb.shape[:2], dtype=bool)
     for item in items:
@@ -307,6 +313,8 @@ def draw(image, scene):
         elif item["kind"] == "path":
             if item["region"] < len(masks):
                 out = _draw_along(out, item, masks[item["region"]], style, accent)
+        elif item["kind"] == "mark":
+            out = _draw_mark(out, item)
         elif item["kind"] == "caption":
             out = _draw_caption(out, item, style, palette(style, "caption", accent), precious)
             _reserve(taken, item["box"])
@@ -320,6 +328,82 @@ def draw(image, scene):
 
 
 REGION_SFX = 1000  # the sound effects of regions are numbered from here
+REGION_KINDS = ("text", "sfx", "keepout", "censor", "mark")
+TEXTLESS = ("keepout", "censor")  # regions that carry no text
+CENSOR_LOOKS = ("bar", "white", "mosaic", "blur")  # the first is the default
+BAR_COLORS = {"bar": (0, 0, 0), "white": (255, 255, 255)}
+MOSAIC_BLOCK = 0.012  # of the image's shorter side: the side of a mosaic's square, with strength 1
+MOSAIC_FLOOR = 4      # pixels: no mosaic square is smaller
+BLUR_RADIUS = 0.02    # of the image's shorter side: how far a blur reaches, with strength 1
+BLUR_FLOOR = 2.0      # pixels
+MARK_FLOOR = 8        # pixels: no mark is drawn smaller
+MARK_OUTLINE = 0.12   # of a mark's size: the width of its outline
+MARK_FILL = (255, 255, 255)  # a mark with no color of its own
+HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _censor(image, mask, look, strength):
+    # type: (Image.Image, np.ndarray, str, float) -> Image.Image
+    """The image with the area of `mask` covered: a flat color, a mosaic of squares, or a blur.
+    strength scales the mosaic's squares and the blur's reach."""
+    side = min(image.size)
+    if look in BAR_COLORS:
+        covered = Image.new("RGB", image.size, BAR_COLORS[look])
+    elif look == "mosaic":
+        block = max(MOSAIC_FLOOR, int(round(MOSAIC_BLOCK * side * strength)))
+        small = image.resize((max(1, image.width // block), max(1, image.height // block)), Image.BOX)
+        covered = small.resize(image.size, Image.NEAREST)
+    else:
+        covered = image.filter(ImageFilter.GaussianBlur(max(BLUR_FLOOR, BLUR_RADIUS * side * strength)))
+    return Image.composite(covered, image, Image.fromarray(mask.astype(np.uint8) * 255, "L"))
+
+
+def _censor_areas(image, areas):
+    # type: (Image.Image, List[Dict]) -> Image.Image
+    """The image with every censor region covered; the image itself when there are none."""
+    shown = [area for area in areas if area["kind"] == "censor"]
+    if not shown:
+        return image
+    out = image.convert("RGB")
+    for area, mask in zip(shown, _region_masks(shown, out.width, out.height)):
+        if mask.any():
+            out = _censor(out, mask, area.get("look") or CENSOR_LOOKS[0], area.get("scale") or 1.0)
+    return out
+
+
+def _place_mark(area, mask, number):
+    # type: (Dict, np.ndarray, int) -> Dict
+    """The scene item for a mark standing in a region: as large as the region's box, times its scale."""
+    ys, xs = np.nonzero(mask)
+    item = {"kind": "mark", "id": "region:%s" % area["id"], "region": number, "text": area["text"],
+            "mark": SYMBOLS[area["text"]], "color": area.get("color") or "",
+            "size": max(MARK_FLOOR, int(max(xs.max() - xs.min() + 1, ys.max() - ys.min() + 1) * (area.get("scale") or 1.0))),
+            "cx": float(xs.min() + xs.max() + 1) / 2.0, "cy": float(ys.min() + ys.max() + 1) / 2.0}
+    if area.get("rotation") is not None:
+        item["rotation"] = float(area["rotation"])
+    return item
+
+
+def _draw_mark(image, item):
+    # type: (Image.Image, Dict) -> Image.Image
+    """A mark from a scene item: white with a dark outline, or in the color it was given with
+    the outline the other way (dark on a light color, light on a dark one)."""
+    fill = parse_color(item.get("color"), MARK_FILL)
+    outline = (0, 0, 0) if _brightness(fill) > 128 else (255, 255, 255)
+    size = item["size"]
+    tile = mark_tile(item["mark"], size, fill, outline, max(2, int(size * MARK_OUTLINE)))
+    if item.get("rotation"):
+        tile = tile.rotate(item["rotation"], resample=Image.BICUBIC, expand=True)
+    return paste_centered(image, tile, item["cx"], item["cy"])
+
+
+def _first_mark(text):
+    # type: (str) -> str
+    """The first character of a text that is drawn as a mark ("<3" is a heart), or ""."""
+    for char in text.replace("<3", u"♥"):
+        if char in SYMBOLS:
+            return char
+    return ""
 
 
 def _is_number(value):
@@ -332,7 +416,7 @@ def _regions(regions):
     """The regions with only what they may carry; see arrange()."""
     clean = []
     for number, region in enumerate(regions if isinstance(regions, list) else []):
-        if not isinstance(region, dict) or region.get("kind") not in ("text", "sfx", "keepout"):
+        if not isinstance(region, dict) or region.get("kind") not in REGION_KINDS:
             continue
         shapes = []
         for shape in region.get("shapes") if isinstance(region.get("shapes"), list) else []:
@@ -350,17 +434,22 @@ def _regions(regions):
             continue
         kind = region["kind"]
         text = region.get("text") if isinstance(region.get("text"), str) else ""
+        if kind == "mark":
+            text = _first_mark(text)
 
         def number_of(key, low, high, default):
             value = region.get(key)
             return max(low, min(high, float(value))) if _is_number(value) else default
 
         clean.append({"id": str(region.get("id") or number)[:40], "kind": kind, "shapes": shapes[:200],
-                      "text": "" if kind == "keepout" else text.replace("\r", "").strip(),
+                      "text": "" if kind in TEXTLESS else text.replace("\r", "").strip(),
                       "fill": region.get("fill") if kind == "text" and region.get("fill") in ("light", "dark") else "none",
                       "rotation": number_of("rotation", -180.0, 180.0, None), "scale": number_of("scale", 0.2, 4.0, 1.0),
-                      "follow": kind != "keepout" and region.get("follow") is True,
-                      "flip": region.get("flip") is True})
+                      "follow": kind in ("text", "sfx") and region.get("follow") is True,
+                      "flip": region.get("flip") is True,
+                      "look": region.get("look") if kind == "censor" and region.get("look") in CENSOR_LOOKS else
+                      (CENSOR_LOOKS[0] if kind == "censor" else ""),
+                      "color": region.get("color") if kind == "mark" and HEX_COLOR.match(str(region.get("color"))) else ""})
         if len(clean) >= 40:
             break
     return clean

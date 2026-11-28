@@ -37,6 +37,7 @@ SYMBOLS = [
     u"♪", u"♫", u"✿", u"🌙", u"☀",
     u"♂", u"♀", u"✖", u"○",
     u"→", u"←", u"↑", u"↓", u"♦", u"♠", u"♣",
+    u"😍", u"🙄", u"👅", u"🤤", u"📳", u"🌬", u"✹",
 ]
 # The same marks by what they are for, as the page's picker shows them.
 MARK_GROUPS = [
@@ -45,6 +46,7 @@ MARK_GROUPS = [
     ("Feelings and weather", [u"💢", u"⚡", u"🔥", u"💧", u"💦", u"♨", u"💨", u"〃", u"〰", u"🌀", u"💤", u"♪", u"♫",
                               u"✿"]),
     ("Signs", [u"♂", u"♀", u"✖", u"○", u"→", u"←", u"↑", u"↓", u"♦", u"♠", u"♣"]),
+    ("Faces and motion", [u"😍", u"🙄", u"👅", u"🤤", u"📳", u"🌬", u"✹"]),
 ]
 MARK_MASK_PX = 48  # the side of a mark's mask
 _marks_cache = None  # type: Optional[List[Dict[str, str]]]
@@ -275,6 +277,8 @@ def describe(info):
         info.get("bubbles_found", 0), info.get("bubbles_filled", 0),
         ", plus a caption" if info.get("free_text") else "",
         ", sound effects: %d" % info["sfx"] if info.get("sfx") else "")
+    if info.get("censored"):
+        message = message[:-1] + ", censored: %d." % info["censored"]
     notes = list(info.get("warnings") or [])  # what the core could not do as asked, in its words
     if info.get("characters") is False:
         notes.append("Character detection is off (no ultralytics or no person_yolov8*-seg.pt"

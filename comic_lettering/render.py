@@ -29,6 +29,8 @@ SYMBOLS = {
     u"\u2716": "cross", u"\u25cb": "ring",
     u"\u2192": "arrow_right", u"\u2190": "arrow_left", u"\u2191": "arrow_up", u"\u2193": "arrow_down",
     u"\u2666": "diamond", u"\u2660": "spade", u"\u2663": "club",
+    u"\U0001F60D": "heart_eyes", u"\U0001F644": "eyes_up", u"\U0001F445": "tongue", u"\U0001F924": "drool",
+    u"\U0001F4F3": "tremble", u"\U0001F32C": "speed", u"\u2739": "flash",
 }
 SYMBOL_WIDTH = 0.95  # of the font size
 SHAPED_WORDS = 60  # a text of more words is only wrapped, not shaped: the shaping grows with their square
@@ -38,7 +40,7 @@ WIDTH_CACHE = 65536  # measured words kept; a page of text at every size the fit
 EXTRAS = {"none": None, "hearts": "heart", "sparkles": "spark", "stars": "star",
           "notes": "note", "sweat": "drop", "anger": "anger", "motion lines": "motion",
           "splashes": "splash", "steam": "steam", "sleep": "zzz", "bolts": "bolt", "flames": "flame",
-          "flowers": "flower", "hollow hearts": "heart_line"}
+          "flowers": "flower", "hollow hearts": "heart_line", "tremble lines": "tremble", "speed lines": "speed"}
 
 # Mood presets: how unruly the letters and the lines are. "custom" uses the sliders.
 MOODS = {
@@ -465,7 +467,33 @@ def _more_shapes():
                        (0.5 + 0.46 * math.cos(angle), 0.5 + 0.46 * math.sin(angle))], 0.075)
     petals = [_ellipse(0.5 + 0.27 * math.cos(2 * math.pi * k / 5 - math.pi / 2),
                        0.5 + 0.27 * math.sin(2 * math.pi * k / 5 - math.pi / 2), 0.2, 0.2) for k in range(5)]
+    # Short arcs on both sides, as drawn around something that shakes.
+    tremble = []
+    for radius in (0.24, 0.42):
+        for start, stop in ((145, 215), (-35, 35)):
+            tremble += _line([(0.5 + radius * math.cos(math.radians(start + (stop - start) * s / 9.0)),
+                               0.5 + radius * math.sin(math.radians(start + (stop - start) * s / 9.0))) for s in range(10)], 0.075)
+    speed = []
+    for y, x0, x1 in ((0.16, 0.3, 0.98), (0.38, 0.05, 0.92), (0.62, 0.2, 0.98), (0.84, 0.08, 0.76)):
+        speed += _line([(x0, y), (x1, y)], 0.085)
+    # A flash: spikes of uneven length round a small middle.
+    reaches = (0.5, 0.38, 0.48, 0.34, 0.5, 0.4, 0.46, 0.36, 0.5, 0.42)
+    flash = [(0.5 + (reaches[i // 2] if i % 2 == 0 else 0.18) * math.cos(math.pi * i / len(reaches) - math.pi / 2),
+              0.5 + (reaches[i // 2] if i % 2 == 0 else 0.18) * math.sin(math.pi * i / len(reaches) - math.pi / 2))
+             for i in range(2 * len(reaches))]
+    tongue = [(0.27, 0.02), (0.73, 0.02)] + [(0.5 + 0.23 * math.cos(math.radians(a)), 0.62 + 0.23 * math.sin(math.radians(a)))
+                                              for a in range(0, 181, 15)]
+    eyes = []
+    for x in (0.26, 0.74):  # the whites, with a pupil rolled up
+        eyes += [_ellipse(x, 0.5, 0.23, 0.32), _cut(_ellipse(x, 0.5, 0.16, 0.25)), _ellipse(x, 0.36, 0.09, 0.1)]
     return {
+        "heart_eyes": _moved(heart, 0.46, 0.25, 0.5) + _moved(heart, 0.46, 0.75, 0.5),
+        "eyes_up": eyes,
+        "tongue": [tongue] + _cuts(_line([(0.5, 0.26), (0.5, 0.74)], 0.045)),
+        "drool": _line([(0.5, 0.0), (0.5, 0.52)], 0.07) + _moved(drop, 0.48, 0.5, 0.74),
+        "tremble": tremble,
+        "speed": speed,
+        "flash": [flash],
         "heart_line": heart + _cuts(_moved(heart, 0.64, 0.5, 0.5)),
         "hearts": _moved(heart, 0.68, 0.36, 0.62) + _moved(heart, 0.44, 0.76, 0.26, 14),
         "heart_broken": heart + _cuts(_line([(0.52, 0.1), (0.42, 0.3), (0.57, 0.46), (0.44, 0.64), (0.5, 0.92)], 0.07)),
@@ -790,8 +818,7 @@ def decorate(layer, kind, size, paint, seed, avoid=None, center=None):
             base = start + 2 * math.pi * index / count + rng.uniform(-0.25, 0.25)
             px = int(size * rng.uniform(0.5, 0.85))
             grow = max(2, int(px * 0.12))
-            tile = Image.alpha_composite(_solid(stroke, symbol_tile(kind, px, grow)),
-                                         _solid(paint.fill, _pad_tile(symbol_tile(kind, px, 0), grow)))
+            tile = mark_tile(kind, px, paint.fill, stroke, grow)
             tile = tile.rotate(rng.uniform(-25, 25), resample=Image.BICUBIC, expand=True)
             for shift in (0.0, 0.35, -0.35, 0.7, -0.7):  # slide along the frame to a free place
                 angle = base + shift
@@ -805,6 +832,13 @@ def decorate(layer, kind, size, paint, seed, avoid=None, center=None):
                     break
     canvas.alpha_composite(layer, (margin, margin))
     return canvas
+
+
+def mark_tile(kind, px, fill, outline, grow):
+    """A mark as a colored RGBA tile: its shape in `fill`, with an outline `grow` pixels wide
+    around it. The tile is px + 2 * grow on a side."""
+    return Image.alpha_composite(_solid(outline, symbol_tile(kind, px, grow)),
+                                 _solid(fill, _pad_tile(symbol_tile(kind, px, 0), grow)))
 
 
 def _pad_tile(tile, grow):

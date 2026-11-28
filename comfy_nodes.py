@@ -123,7 +123,8 @@ class ComicLettering(object):
             first = (image[0][..., :3].cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
             web.LAST_CLEAN[tab].append(Image.fromarray(first))
         if (not bubbles.strip() and not caption.strip() and not sfx.strip() and not show_numbers
-                and not any(isinstance(region, dict) and region.get("text") for region in regions)):
+                and not any(isinstance(region, dict) and (region.get("text") or region.get("kind") == "censor")
+                            for region in regions)):
             return (image,)
         style = Style()
         for key, value in options.items():
