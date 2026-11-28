@@ -45,7 +45,7 @@ Everything exported: `letter`, `arrange`, `draw`, `Style`, `Paint`, `font_names`
 
 `arrange(image, text="", caption="", spill=True, placement="auto", style=None, erase=True, white_threshold=120, rtl=False, numbers=False, sfx="", pins=None, regions=None)`
 
-`letter()` takes the same, without `pins` and `regions`.
+`letter()` takes the same, `pins` and `regions` included.
 
 | Argument | Meaning |
 |---|---|
@@ -84,13 +84,14 @@ In any text, `*word*` makes a word bigger (by `EMPHASIS_SCALE`, 1.3), and the ch
 | `stroke_width`, `shadow` | `0.12`, `0.5` | Caption outline (fraction of the font size) and shadow strength. |
 | `sfx_size`, `sfx_tilt`, `sfx_opacity` | `7.0`, `15.0`, `0.95` | Effect size (% of height), largest random tilt in degrees, opacity. |
 | `text_color`, `stroke_color`, `sfx_color` | `auto` | `auto` or `#RRGGBB`. Used by the `custom` palette. |
+| `text_color2`, `sfx_color2` | `auto` | `auto` or `#RRGGBB`: the bottom of a top-to-bottom gradient from `text_color` (bubbles and caption) or `sfx_color`. Used by the `custom` palette only; `auto`, or anything that is not a color, leaves one flat color. |
 | `bubble_stroke_width`, `bubble_stroke_color` | `0.0`, `auto` | Outline of text on a bubble fill: bubbles found in the art, filled areas, a caption put in a bubble. Not text on the art. Width is a fraction of the font size, `0` for none; the fitting keeps room for it, so it stays inside the bubble. Color is `auto` or `#RRGGBB`, with any palette: `auto` is black on a light fill, white on a dark one. |
 | `jitter`, `size_jitter`, `rough`, `line_tilt`, `line_shift`, `line_spacing` | `0.3`, `0`, `0`, `0`, `0`, `1.08` | The `custom` mood. |
 | `arc`, `rotation` | `0`, `0` | Bend (-1..1) and tilt (degrees) of a whole block. |
 | `soften`, `grain`, `opacity` | `0.4`, `0`, `1.0` | Blur in pixels, uneven ink, opacity. |
 | `seed`, `sfx_seed` | `0`, `0` | Seeds of the letter wobble and of the effect placement. |
 
-**Palettes** (`render.PALETTES`) are dicts of colors: `fill`, optional `fill2` (a top-to-bottom gradient), `stroke`, optional `outer` (a second outline) and `glow`, and `ink` (the color of plain text inside a light bubble). `auto` is `None`; `from the art` is computed from the image by `accent_palette()`; `custom` reads the three color options.
+**Palettes** (`render.PALETTES`) are dicts of colors: `fill`, optional `fill2` (a top-to-bottom gradient), `stroke`, optional `outer` (a second outline) and `glow`, and `ink` (the color of plain text inside a light bubble). `auto` is `None`; `from the art` is computed from the image by `accent_palette()`; `custom` reads the color options: `text_color`, `stroke_color`, `sfx_color` and, for a gradient, `text_color2` and `sfx_color2`.
 
 **Moods** (`render.MOODS`) are dicts of the six mood options. `custom` is `None` and reads them from the style.
 
@@ -300,6 +301,12 @@ python -m comic_lettering in.png out.png --text "Hi!\nYo." --caption "Later..." 
 
 ```
 python -m comic_lettering in.png out.png --caption "So cool" --opt caption_colors=pink --opt caption_bubble=cloud --opt caption_tail=down-left
+```
+
+`--opt` checks the value: a number must be one, a name must be on the option's list (`caption_bubble=ovl` stops the command), a font must exist, and a switch (`uppercase`) takes `true`, `yes`, `on` or `1` for on and anything else for off. `--layout FILE` reads what was placed and drawn by hand from a JSON file, `{"pins": {...}, "regions": [...]}`, as [pins and regions](#pins-placing-by-hand) are given to `arrange()`:
+
+```
+python -m comic_lettering in.png out.png --text "Hi" --layout layout.json
 ```
 
 The command prints the scene's `info`, and its warnings once more on the error stream.

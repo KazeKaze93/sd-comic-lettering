@@ -242,6 +242,8 @@ Bubbles, the caption and sound effects each have a look of their own, set in the
 
 **Colors of your own.** With `Colors` set to `custom`, the section's `More…` shows its colors. Each has a swatch and a switch: `auto` leaves the color to the script, `pick…` opens the system's color picker. The text color is one setting for the bubbles and the caption, and its label says so.
 
+**A gradient for the letters.** Under the text color, `Gradient to` is the color the letters fade to, top to bottom of each text. Leave it on `auto` for one flat color. Bubbles and the caption share it as they share the text color; sound effects have their own. The presets `gold`, `candy` and `ice` have gradients ready-made.
+
 **An outline for bubble text.** Text on a bubble can get an outline: `Outline width` in `Bubbles` › `More…`. It helps colored text stand out from the bubble.
 
 **A mood of your own.** With `Mood` set to `custom`, the sliders appear under the list. There is one set of them: every kind of text set to `custom` follows it.
@@ -251,7 +253,7 @@ The caption has a few more lists:
 | List | What it does |
 |---|---|
 | **Position** | `auto`, `top`, `bottom`, `center` or a corner. With `auto` the script tries a band at the top or bottom, then a block in a corner, then the same a little smaller, and takes the first that is clear of bubbles and characters. |
-| **Put in a bubble** | Draws a bubble for the caption: `oval`, `box`, `cloud` or `burst`. |
+| **Put in a bubble** | Draws a bubble for the caption: `oval`, `box`, `cloud`, `burst` or `thought` (a cloud whose tail is small circles). |
 | **Bubble color** | `light`: white with a dark outline. `dark`: black, with the outline and text in the chosen colors. |
 | **Tail** | Which way the tail points, or none. |
 
