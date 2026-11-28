@@ -99,9 +99,29 @@ def is_bubble(item, min_outline=0.8):
         # look-alikes are thinner or more ragged (extent up to 0.67).
         return (item["flatness"] <= 1.0 and item["solidity"] >= 0.95 and 0.7 <= item["extent"] < 0.96
                 and item["outline"] >= max(min_outline, 0.95) and item["body"] >= 0.55)
-    return (item["flatness"] <= 1.3 and item["solidity"] >= 0.85
-            and 0.45 <= item["extent"] < 0.96 and item["outline"] >= min_outline
-            and item["body"] >= 0.55)
+    return ((item["flatness"] <= 1.3 and item["solidity"] >= 0.85
+             and 0.45 <= item["extent"] < 0.96 and item["outline"] >= min_outline
+             and item["body"] >= 0.55)
+            or _is_ragged(item, min_outline))
+
+
+# A bubble with spikes or scallops (a shout, a burst) is much less convex than a smooth one, so
+# it fails the solidity test above. What keeps look-alikes out then is everything else being
+# stricter: a clean fill, a closed outline, a size that is not small, and no tint.
+RAGGED_SOLIDITY = 0.60  # drawn bursts and jagged shouts measure 0.64 to 0.81, a real generated one 0.81;
+                        # none of 49 scenes without bubbles passes even at 0.50, the rest of the rule is strict
+RAGGED_FLATNESS = 1.1   # as flat as the smooth ones are (0.96 on the real one)
+RAGGED_OUTLINE = 0.9    # a line right round it
+RAGGED_SHARE = 0.012    # of the image: a spiky speck is a splash of foam, a star, a cuff
+
+
+def _is_ragged(item, min_outline):
+    """A bright, flat, closed bubble that is not convex. Measured on generated scenes without
+    any bubble (white dresses with lace, foam, clouds, fur, stickers, starbursts), none passes;
+    spiky bubbles, drawn and generated, do."""
+    return (item["share"] >= RAGGED_SHARE and item["flatness"] <= RAGGED_FLATNESS
+            and item["solidity"] >= RAGGED_SOLIDITY and 0.45 <= item["extent"] < 0.96
+            and item["outline"] >= max(min_outline, RAGGED_OUTLINE) and item["body"] >= 0.55)
 
 
 def _reading_order(bubbles, rtl):
