@@ -61,3 +61,24 @@ def test_it_is_erased_and_the_outline_stays():
     assert (np.abs(right - np.array(INK)).sum(axis=2) < 80).any(), "the outline is kept"
     # and the area outside the bubble is untouched
     assert np.array_equal(shown[5:40, 5:40], np.asarray(shout()).astype(int)[5:40, 5:40])
+
+
+def dark_bubble():
+    # type: () -> Image.Image
+    """A black bubble with a white line on a gray ground, a light letter bar that runs into the line."""
+    image = Image.new("RGB", SIZE, (120, 120, 125))
+    pen = ImageDraw.Draw(image)
+    pen.ellipse((110, 90, 490, 390), fill=(4, 4, 4), outline=(250, 250, 250), width=6)
+    pen.rectangle((104, 220, 260, 250), fill=(245, 245, 245))  # into the line on the left
+    pen.rectangle((300, 180, 330, 300), fill=(245, 245, 245))
+    return image
+
+
+def test_a_light_letter_at_the_edge_of_a_dark_bubble_is_erased():
+    # type: () -> None
+    bubbles = detect_bubbles(np.asarray(dark_bubble()))
+    assert len(bubbles) == 1 and bubbles[0].dark
+    shown = np.asarray(letter(dark_bubble(), "HEY")[0]).astype(int)
+    bar = shown[225:245, 125:200]
+    assert (bar.sum(axis=2) > 600).mean() < 0.05, "the bar is gone"
+    assert (shown[235, 100:112].sum(axis=1) > 600).any(), "the white line on the left is kept"

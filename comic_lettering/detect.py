@@ -67,6 +67,30 @@ _FOUND = {}  # the bubbles of the last few images asked about; the Bubble object
 
 
 SMALL = 0.003  # share of the image below which a bubble has to pass the stricter test
+SMALL_FLATNESS = 1.2  # a tiny bubble with a word or two: 1.05 on a real one; nothing else that small passed up to 1.2
+
+
+def _is_dark_bubble(item, min_outline):
+    """Near-black bubbles with light letters. Shoes, hair, an open mouth, a hood and shadows are
+    dark too; they are less convex (0.65 to 0.87) or open. Measured on 16 scenes asked for dark
+    bubbles and 16 of dark and small look-alikes, besides the scenes with light bubbles."""
+    near_black = max(item["bubble"].color) <= DARK_BLACK
+    shape = (near_black and item["share"] >= DARK_SHARE and item["flatness"] <= 1.3 and item["body"] >= 0.9
+             and 0.6 <= item["extent"] < 0.94)
+    return ((item["flatness"] <= 2.5 and item["solidity"] >= 0.9
+             and 0.45 <= item["extent"] < 0.96 and item["outline"] >= max(min_outline, 0.85)
+             and item["body"] >= 0.55 and item["line_contrast"] >= 80.0)
+            # On a light ground there is no line of its own to see (the contrast is about 0): the
+            # shape has to say it, and the ground has to be light all round.
+            or (shape and item["solidity"] >= 0.9 and item["outline"] >= 0.93)
+            # A bright line with gaps in it, but a strong one.
+            or (shape and item["solidity"] >= 0.88 and item["outline"] >= 0.74 and item["line_contrast"] >= 70.0)
+            # Scalloped, so less convex, and closed all round by a strong line.
+            or (shape and item["solidity"] >= 0.8 and item["outline"] >= 0.98 and item["line_contrast"] >= 100.0))
+
+
+DARK_BLACK = 12      # the brightest channel of a dark bubble's fill: they are drawn near black
+DARK_SHARE = 0.008   # of the image
 
 
 def is_bubble(item, min_outline=0.8):
@@ -77,13 +101,7 @@ def is_bubble(item, min_outline=0.8):
     more. The nearest look-alikes: flatness 1.5 and up, or outline under 0.8.
     """
     if item["bubble"].dark:
-        # Near-black bubbles with a bright outline. Glowing letters leave a soft halo
-        # in the fill, so it is less flat; shoes, hair and shadows are also dark and
-        # outlined, so the shape and the outline have to be stricter. Calibrated on a
-        # single real example: expect misses.
-        return (item["flatness"] <= 2.5 and item["solidity"] >= 0.9
-                and 0.45 <= item["extent"] < 0.96 and item["outline"] >= max(min_outline, 0.85)
-                and item["body"] >= 0.55 and item["line_contrast"] >= 80.0)
+        return _is_dark_bubble(item, min_outline)
     color = item["bubble"].color
     bright = color[0] * 0.299 + color[1] * 0.587 + color[2] * 0.114
     if bright < DIM_FILL and item["outline"] < DIM_OUTLINE:
@@ -105,7 +123,7 @@ def is_bubble(item, min_outline=0.8):
         # insides of big letters are just as flat and outlined. On real generations a
         # small bubble is plump (extent 0.79 and up) with a closed outline; the
         # look-alikes are thinner or more ragged (extent up to 0.67).
-        return (item["flatness"] <= 1.0 and item["solidity"] >= 0.95 and 0.7 <= item["extent"] < 0.96
+        return (item["flatness"] <= SMALL_FLATNESS and item["solidity"] >= 0.95 and 0.7 <= item["extent"] < 0.96
                 and item["outline"] >= max(min_outline, 0.95) and item["body"] >= 0.55)
     return _is_smooth(item, min_outline) or _is_ragged(item, min_outline)
 
@@ -134,8 +152,11 @@ RAGGED_OUTLINE = 0.96   # a line right round it: 0.967 and up on the real ones
 RAGGED_SHARE = 0.009    # of the image: a spiky speck is a splash of foam, a star, a cuff
 RAGGED_BRIGHT = 190     # the fill's brightness: a pale wall or skin in shade is darker
 RAGGED_BODY = 0.6
-DIM_FILL = 160          # a fill darker than this ...
-DIM_OUTLINE = 0.95      # ... has to be closed all round: two dim false finds had 0.82 and 0.93
+RAGGED_ASPECT = 3.0     # the longer side of its box over the shorter: 1.85 at most on the real ones, 4.5 on a
+                        # strip of white ground between an arm and a dark dress
+DIM_FILL = 185          # a fill darker than this ...
+DIM_OUTLINE = 0.95      # ... has to be closed all round: dim false finds (faces, a wall) had 0.82 to 0.93,
+                        # the real dim bubbles 0.99 and 1.0
 
 
 def _is_ragged(item, min_outline):
@@ -144,6 +165,10 @@ def _is_ragged(item, min_outline):
     spiky bubbles, drawn and generated, do."""
     color = item["bubble"].color
     bright = color[0] * 0.299 + color[1] * 0.587 + color[2] * 0.114
+    ys, xs = np.nonzero(item["bubble"].filled)
+    height, width = ys.max() - ys.min() + 1, xs.max() - xs.min() + 1
+    if max(height, width) > RAGGED_ASPECT * min(height, width):
+        return False  # a strip of white ground between an arm and a dark dress, not a shout
     return (item["share"] >= RAGGED_SHARE and item["flatness"] <= RAGGED_FLATNESS
             and item["solidity"] >= RAGGED_SOLIDITY and RAGGED_EXTENT <= item["extent"] < 0.96
             and item["outline"] >= max(min_outline, RAGGED_OUTLINE) and item["body"] >= RAGGED_BODY
@@ -303,8 +328,6 @@ def _take_in_letters(bubble):
     huge letters had almost no room left. A letter makes a bay in the fill: narrow strokes, with
     fill on nearly every side. The gaps between the spikes of a jagged outline are open to the
     outside instead, and stay out."""
-    if bubble.dark:
-        return bubble
     filled = bubble.filled
     r = max(2, int(round(LETTER_STROKE * np.sqrt(float(filled.sum())))))
     yy, xx = np.ogrid[-r:r + 1, -r:r + 1]
