@@ -442,8 +442,8 @@ def _lay_region(image, area, mask, seed):
     if kind == "tone":
         cell = max(painting.TONE_FLOOR, int(round(painting.TONE_CELL * side * strength)))
         layer = painting.tone(mask, look, cell, angle, ink)
-    elif kind == "lines" and look == "tremor":
-        layer = painting.tremor(mask.shape, _paths_of(area, side), strength, ink, seed, side)
+    elif kind == "lines" and look in ("tremor", "dashes"):
+        layer = painting.tremor(mask.shape, _paths_of(area, side), strength, ink, seed, side, dashed=look == "dashes")
     elif kind == "lines" and look == "halo":
         layer = painting.halo(mask.shape, _paths_of(area, side), strength, ink, seed, side)
     elif kind == "frame" and look == "xray":
@@ -720,7 +720,7 @@ def _draw_along(image, item, mask, style, accent):
     each slice is set on the line, turned the way the line runs there."""
     size, voice_name = item["size"], item["voice"]
     if voice_name == "bubble":
-        image = _paint_area(image, mask, item["fill"])
+        image = _paint_area(image, mask, item["fill"], style, size)
         pal = palette(style, "bubble", accent)
         dark = item["fill"] in DARK_FILLS
         plain = (255, 255, 255) if dark else (0, 0, 0)
@@ -767,10 +767,11 @@ def _draw_along(image, item, mask, style, accent):
     return Image.alpha_composite(image.convert("RGBA"), bent)
 
 
-def _paint_area(image, mask, fill):
+def _paint_area(image, mask, fill, style=None, size=0):
     """Paint a region as a bubble: a body with an outline around it. fill: "light", "dark" (a
     light outline), "black", "gray" or "blue" (an outline of the body's own color, so none
-    shows), or "soft" (a blurred, half-clear patch with no outline)."""
+    shows), or "soft" (a blurred, half-clear patch with no outline). With style.bubble_glow,
+    a glow round the bubble first, reaching out in proportion to the text size."""
     if fill == "soft":
         patch = Image.fromarray((mask * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(max(3.0, SOFT_AREA_BLUR * image.height)))
         return Image.alpha_composite(image.convert("RGBA"), _solid(SOFT_BODY, patch.point(lambda v: int(v * SOFT_AREA_ALPHA))))
@@ -780,6 +781,12 @@ def _paint_area(image, mask, fill):
         body, line = ((14, 14, 18), (245, 245, 245)) if fill == "dark" else ((250, 250, 250), (15, 15, 15))
     wide = max(2, int(round(0.004 * image.height)))
     edge = Image.fromarray((ndi.binary_dilation(mask, iterations=wide) * 255).astype(np.uint8))
+    if style is not None and style.bubble_glow > 0:
+        auto = body if fill in ("gray", "blue") else (255, 255, 255)
+        reach = max(2.0, GLOW_REACH * max(size, MARK_FLOOR) * style.bubble_glow)
+        halo = edge.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(max(2.0, reach * 0.45)))
+        image = Image.alpha_composite(image.convert("RGBA"), _solid(parse_color(style.bubble_glow_color, auto),
+                                                                     halo.point(lambda v: min(255, int(v * 1.8)))))
     fill = Image.fromarray((mask * 255).astype(np.uint8))
     soft = ImageFilter.GaussianBlur(0.8)
     painted = Image.alpha_composite(_solid(line, edge.filter(soft)), _solid(body, fill.filter(soft)))
@@ -795,7 +802,7 @@ def _draw_region(image, item, mask, style, accent):
         paint = _paint(style, "caption", pal, size, look.font)
         return paste_centered(image, render_block(_lines(item), size, look, paint), item["cx"], item["cy"])
     dark = item["fill"] in DARK_FILLS
-    image = _paint_area(image, mask, item["fill"])
+    image = _paint_area(image, mask, item["fill"], style, size)
     pal = palette(style, "bubble", accent)
     plain = (255, 255, 255) if dark else (0, 0, 0)
     ink = (pal["fill"] if dark else pal["ink"]) if pal else _own_color(style, "bubble", style.text_color, plain)

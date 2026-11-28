@@ -15,6 +15,7 @@ EMPHASIS_SCALE = 1.3
 
 # Characters drawn as shapes, because comic fonts do not have them.
 SYMBOLS = {
+    u"\u2601": "breath",
     u"💓": "heart_hatch",
     u"\u2665": "heart", u"\u2764": "heart", u"\u2661": "heart_line",
     u"\U0001F495": "hearts", u"\U0001F494": "heart_broken",
@@ -74,6 +75,7 @@ BUBBLE_SHAPES = ["none", "oval", "box", "cloud", "burst", "thought", "wavy", "ja
 MESSAGE_RADIUS = 1.0    # of the font size: how round the corners of a message bubble are, at most
 SOFT_BLUR = 0.5         # of the font size: how far the edge of a soft bubble is smeared
 SOFT_ALPHA = 0.55       # how solid the middle of a soft bubble is
+DRIP_TAIL = ((0.5, 0.22), (1.05, 0.17), (1.55, 0.13))  # drops of a dripping bubble's tail: where along it, radius of the font size
 LABEL_ARROW = (2.6, 0.26, 0.95, 0.8)  # of the font size: the arrow's length beyond the box, its shaft's width, its head's width and length
 TORN_STEP = 0.55        # of the font size: the distance between the points along the edge of a torn box
 TORN_SPIKE = (0.06, 0.32)  # of the font size: how far a spike of a torn box reaches out, the least and the most
@@ -120,7 +122,8 @@ class Style(object):
                  rough=0.0, bubble_stroke_width=0.0, bubble_stroke_color="auto",
                  text_color2="auto", sfx_color2="auto", gradient_angle=0.0, caption_bubble_color="auto",
                  caption_bubble_color2="auto", caption_tail_angle=45.0, drip=0.0, caption_bubble_glow=0.0,
-                 extras_color="auto", sfx_glow=0.0, sfx_glow_color="auto"):
+                 extras_color="auto", sfx_glow=0.0, sfx_glow_color="auto",
+                 bubble_glow=0.0, bubble_glow_color="auto"):
         self.font = font
         self.uppercase = uppercase
         self.text_color = text_color      # "auto" or "#RRGGBB"; used by the "custom" colors
@@ -171,6 +174,8 @@ class Style(object):
         self.caption_tail_angle = caption_tail_angle        # degrees, with caption_tail "custom": 0 points right, 90 down
         self.drip = drip                  # 0..1: drips run down from the letters, none to many and long; every kind of text
         self.caption_bubble_glow = caption_bubble_glow  # 0..1: a glow of the outline's color round the caption's bubble
+        self.bubble_glow = bubble_glow    # 0..1: a glow round the bubbles you draw yourself (areas with a bubble fill)
+        self.bubble_glow_color = bubble_glow_color  # "auto" (white, or the body of a gray or blue bubble) or "#RRGGBB"
         self.sfx_glow = sfx_glow          # 0..1: a glow round the letters of a sound effect, none to strong
         self.sfx_glow_color = sfx_glow_color  # "auto" (the letters' color) or "#RRGGBB"
         self.extras_color = extras_color  # "auto" (the text's color) or "#RRGGBB": the marks around a caption or an effect
@@ -582,6 +587,9 @@ def _more_shapes():
         "steam": steam,
         "puff": [_ellipse(0.62, 0.5, 0.27, 0.23), _ellipse(0.4, 0.57, 0.2, 0.17), _ellipse(0.8, 0.64, 0.16, 0.14)]
                 + _line([(0.03, 0.42), (0.17, 0.42)], 0.06) + _line([(0.02, 0.64), (0.14, 0.64)], 0.06),
+        "breath": [_ellipse(0.5, 0.56, 0.3, 0.24), _ellipse(0.3, 0.5, 0.2, 0.19), _ellipse(0.42, 0.32, 0.19, 0.18),
+                   _ellipse(0.63, 0.31, 0.2, 0.19), _ellipse(0.78, 0.48, 0.19, 0.18), _ellipse(0.7, 0.68, 0.17, 0.15),
+                   _ellipse(0.34, 0.7, 0.16, 0.14), _ellipse(0.14, 0.72, 0.1, 0.09), _ellipse(0.05, 0.84, 0.05, 0.05)],
         "zzz": _moved(_z(), 0.46, 0.26, 0.74) + _moved(_z(), 0.3, 0.68, 0.38) + _moved(_z(), 0.18, 0.9, 0.1),
         "spiral": _line(spiral, 0.085),
         "wave": _line(wave, 0.1),
@@ -1100,7 +1108,14 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
         dx, dy = direction[0] / length, direction[1] / length
         angle = math.atan2(dy * a, dx * b)  # where the ray leaves the ellipse
         edge = (cx + a * math.cos(angle), cy + b * math.sin(angle))
-        if kind == "thought":
+        if kind == "drip":  # a dripping bubble lets its tail fall as drops, each pointing back at the bubble
+            for along, wide in DRIP_TAIL:
+                px, py = edge[0] + dx * tail_len * along, edge[1] + dy * tail_len * along
+                r = size * wide
+                draw.ellipse(up([(px - r, py - r), (px + r, py + r)]), fill=255)
+                draw.polygon(up([(px - dy * r * 0.92, py + dx * r * 0.92), (px + dy * r * 0.92, py - dx * r * 0.92),
+                                 (px - dx * r * 2.1, py - dy * r * 2.1)]), fill=255)
+        elif kind == "thought":
             for along, wide in THOUGHT_DOTS:
                 px, py = edge[0] + dx * tail_len * along, edge[1] + dy * tail_len * along
                 draw.ellipse(up([(px - size * wide, py - size * wide), (px + size * wide, py + size * wide)]), fill=255)
