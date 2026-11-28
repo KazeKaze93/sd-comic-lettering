@@ -231,8 +231,8 @@ Bubbles, the caption and sound effects each have a look of their own, set in the
 |---|---|
 | **Font** | Every entry of the list is shown in its own font. The caption can use the bubble font (`same as bubbles`) or one of its own. |
 | **Colors** | A preset: fill, outline, and where it suits, a second outline, a gradient or a glow. `auto` is white with a dark outline (black inside a light bubble). `from the art` takes the strongest color of the image. `custom` uses colors of your own. |
-| **Mood** | How unruly the letters are, from `calm` to `shaky`. `custom` uses sliders of your own. |
-| **Marks around** | Small marks scattered around a caption or an effect. |
+| **Mood** | How unruly the letters are, from `calm` to `shaky`. `scream` is lettered by hand for a shout: letters of different sizes, lines tilted and staggered, torn edges. `custom` uses sliders of your own. |
+| **Marks around** | Small marks scattered around a caption or an effect. `Marks color` in `All text` gives them a color of their own, hearts in pink for example; `auto` is the text's. |
 
 ![The color presets](docs/images/colors.png)
 
@@ -253,13 +253,17 @@ The caption has a few more lists:
 | List | What it does |
 |---|---|
 | **Position** | `auto`, `top`, `bottom`, `center` or a corner. With `auto` the script tries a band at the top or bottom, then a block in a corner, then the same a little smaller, and takes the first that is clear of bubbles and characters. |
-| **Put in a bubble** | Draws a bubble for the caption: `oval`, `box`, `cloud`, `burst`, `thought` (a cloud whose tail is small circles), `wavy` (an outline that shakes), `jagged` (a shout of thin spikes), `dashed` (a whisper) or `drip` (drips hang from its underside, one of them let go). |
-| **Bubble color** | `light`: white with a dark outline. `dark`: black, with the outline and text in the chosen colors. |
+| **Put in a bubble** | Draws a bubble for the caption: `oval`, `box`, `cloud`, `burst`, `thought` (a cloud whose tail is small circles), `wavy` (an outline that shakes), `jagged` (a shout of thin spikes), `dashed` (a whisper) or `drip` (drips hang from its underside, one of them let go) or `torn` (a box torn along its edges: with the `black` bubble color it is a black caption box). |
+| **Bubble color** | `light`: white with a dark outline. `dark`: black, with the outline and text in the chosen colors. `black`: black with no outline to be seen, light letters, as black caption boxes are drawn on a page. |
 | **Tail** | Which way the tail points, or none. `custom` aims it at any angle with `Tail direction, °` (0 points right, 90 down). |
 | **Bubble glow** | In `Bubbles` › `More…` of the caption, with a bubble drawn: a glow of the outline's color round it, none to strong. With a dark bubble and a bright text color it is the look of a glowing, dripping bubble. |
 | **Bubble fill**, **Fill gradient to** | In `Bubbles` › `More…` of the caption, with a bubble drawn: a fill color of your own, and a second color it fades to (`Gradient angle, °` turns it). The text takes dark or light ink to suit the fill. |
 
 ![The bubble shapes of a caption](docs/images/bubble-shapes.png)
+
+**A page lettered the way manga pages are:** black torn boxes with light letters (`torn`, `black`), white bursts with the `scream` mood and hearts around them in a color of their own, and a plain oval for quiet speech. A word in `*stars*` is larger than the rest of its line.
+
+![Black torn boxes, bursts and an oval](docs/images/balloon-styles.png)
 
 **Drips.** `Drips` in `All text` makes drips run down from the underside of the letters, of every kind of text: none at 0, many and long at 1. They have the color and the outline of the letters, and they are the same every time (`seed` changes them). With the `drip` bubble and `Bubble glow`:
 
@@ -464,7 +468,7 @@ Where the effects land is not a number to set: `Shuffle` in the section's header
 
 ## Fonts
 
-Twenty-six fonts ship in `fonts/bundled/`, taken from [google/fonts](https://github.com/google/fonts). Their licenses (SIL Open Font License 1.1 or Apache 2.0) are in `fonts/bundled/licenses/`.
+Twenty-eight fonts ship in `fonts/bundled/`, taken from [google/fonts](https://github.com/google/fonts). Their licenses (SIL Open Font License 1.1 or Apache 2.0) are in `fonts/bundled/licenses/`.
 
 ![The bundled fonts](docs/fonts.png)
 
@@ -495,7 +499,7 @@ Your own `.ttf` / `.otf` files go into `fonts/`: they are listed first and are g
 | The editor looks old after an update | Hard-refresh the page (Ctrl+F5). |
 | A line of `Bubbles` shows `cap` or `—` | It fitted no bubble. Shorten it, lower `Smallest font, %`, give the line a size of its own (`[6]` at its start), or put a bubble of your own where it should go. |
 | `the line breaks typed with "\|" do not fit` | Your lines would need a font below `Smallest font, %`, so the text was wrapped automatically. Break the longest line once more, or put a size at the start of the line (`[6]`) to keep the breaks at any size. |
-| `The font "Bangers" has no letters for …, so "Comic Relief Bold" was used` | The chosen font has no glyphs for letters of your text (Cyrillic is missing in `Bangers`, `Bebas Neue`, `Boogaloo`, `Bubblegum Sans`, `Chewy`, `Comic Neue Bold`, `Creepster`, `Gloria Hallelujah`, `Gochi Hand`, `Londrina Solid`, `Londrina Solid Black`, `Luckiest Guy`, `Patrick Hand`, `Permanent Marker` and `MV Boli`). The default font drew that kind of text instead. Pick a font that has them, or ignore it. If even that font lacks the letters, they are drawn as empty boxes and the note says so. |
+| `The font "Bangers" has no letters for …, so "Comic Relief Bold" was used` | The chosen font has no glyphs for letters of your text (Cyrillic is missing in `Bangers`, `Bebas Neue`, `Boogaloo`, `Bubblegum Sans`, `Chewy`, `Comic Neue Bold`, `Creepster`, `Gloria Hallelujah`, `Gochi Hand`, `Knewave`, `Sedgwick Ave Display`, `Londrina Solid`, `Londrina Solid Black`, `Luckiest Guy`, `Patrick Hand`, `Permanent Marker` and `MV Boli`). The default font drew that kind of text instead. Pick a font that has them, or ignore it. If even that font lacks the letters, they are drawn as empty boxes and the note says so. |
 | The marks on the bars are plain characters, some in color | The host was not restarted after the update: restart it. |
 | ComfyUI: `The node has no image yet` | Run the workflow once first: the editor shows the image the node last received. |
 

@@ -75,7 +75,8 @@ In any text, `*word*` makes a word bigger (by `EMPHASIS_SCALE`, 1.3), and the ch
 | `bubble_mood`, `caption_mood`, `sfx_mood` | `calm`, `calm`, `shout` | A `MOODS` name. |
 | `caption_extras`, `sfx_extras` | `none` | An `EXTRAS` name: marks scattered around. |
 | `caption_bubble` | `none` | A `BUBBLE_SHAPES` name: draw a bubble for the caption. |
-| `caption_bubble_theme`, `caption_tail` | `light`, `none` | `BUBBLE_THEMES`, `TAILS`. `BUBBLE_SHAPES` are `none`, `oval`, `box`, `cloud`, `burst`, `thought`, `wavy`, `jagged`, `dashed`, `drip`. The tail `custom` points where `caption_tail_angle` says. |
+| `caption_bubble_theme`, `caption_tail` | `light`, `none` | `BUBBLE_THEMES`, `TAILS`. `BUBBLE_SHAPES` are `none`, `oval`, `box`, `cloud`, `burst`, `thought`, `wavy`, `jagged`, `dashed`, `drip`, `torn`. `BUBBLE_THEMES` are `light`, `dark` and `black` (black, its outline of the same color, light letters). The tail `custom` points where `caption_tail_angle` says. |
+| `extras_color` | `auto` | `auto` or `#RRGGBB`: the color of the marks around a caption or an effect (`caption_extras`, `sfx_extras`), with a dark or light outline to suit it. `auto` is the text's own paint. |
 | `drip` | `0.0` | Drips run down from the underside of the letters of every kind of text: 0 none, 1 many and long. They are added to the letters' masks, so the fill and its outlines grow round them; nothing is added above the letters. `seed` changes them. |
 | `caption_bubble_glow` | `0.0` | A glow of the outline's color (the palette's fill, or the text color) round the caption's bubble, 0..1; the bubble itself stays where it is. |
 | `caption_tail_angle` | `45.0` | With `caption_tail` `custom`: degrees, 0 points right, 90 down (the screen's clockwise). |
@@ -98,7 +99,7 @@ In any text, `*word*` makes a word bigger (by `EMPHASIS_SCALE`, 1.3), and the ch
 
 **Palettes** (`render.PALETTES`) are dicts of colors: `fill`, optional `fill2` (a top-to-bottom gradient), `stroke`, optional `outer` (a second outline) and `glow`, and `ink` (the color of plain text inside a light bubble). `auto` is `None`; `from the art` is computed from the image by `accent_palette()`; `custom` reads the color options: `text_color`, `stroke_color`, `sfx_color` and, for a gradient, `text_color2` and `sfx_color2`.
 
-**Moods** (`render.MOODS`) are dicts of the six mood options. `custom` is `None` and reads them from the style.
+**Moods** (`render.MOODS`) are dicts of the six mood options; `scream` is the one for a hand-lettered shout (uneven letter sizes, tilted and staggered lines, rough edges). `custom` is `None` and reads them from the style.
 
 ## The scene
 
@@ -189,7 +190,7 @@ regions = [{
     "id": "a",
     "kind": "text",                       # "text" | "sfx" | "keepout" | "censor" | "mark" | "tone" | "lines" | "frame"
     "text": "Not one more step.",
-    "fill": "light",                      # "none" | "light" | "dark"; kind "text" only
+    "fill": "light",                      # "none" | "light" | "dark" | "black"; kind "text" only
     "shapes": [{"type": "polygon", "points": [[600, 880], [860, 880], [860, 1080], [600, 1080]]}],
     "rotation": 0, "scale": 1.0,          # optional
     "follow": False, "flip": False,       # optional
@@ -202,7 +203,7 @@ regions = [{
 | `tone`, `lines`, `frame` | Painted on the art with the censors, in the order drawn (module `painting.py`). `tone`: a screen tone, `look` `dots`, `hatch`, `cross` or `fade` (dots that grow along the pattern's direction); `scale` is its pitch, `rotation` its angle in degrees. `lines`: `focus` (rays in towards the middle, which stays clear; `scale` is how many) or `speed` (streaks along `rotation`). `frame`: a border along the outline, `border`, `double` or `dark` (the inside darkened, a light border); `scale` is the border's width. All three take a `color` (default black) and none takes text. `info["decorated"]` counts them. |
 | `look` | `censor` only: `bar` (black, the default), `white`, `mosaic` (squares of one color) or `blur`. `scale` is the strength of a mosaic or a blur: the size of its squares, the reach of its blur. A censor is drawn on the art before any lettering, so text and marks stay on top of it; nothing placed automatically lands on it. A scene with a censor and nothing else is not empty. |
 | `color` | `mark`, `tone`, `lines`, `frame`: `#RRGGBB`. A mark without it is white with a dark outline; with it, the outline is dark on a light color and light on a dark one. |
-| `fill` | `none`: the text gets the caption's outline. `light` / `dark`: the area is painted as a bubble first. |
+| `fill` | `none`: the text gets the caption's outline. `light` / `dark` / `black`: the area is painted as a bubble first (`black`: no outline to be seen). |
 | `shapes` | What the area is made of, in the order it was drawn. Up to 200 shapes, 4000 points each. |
 | `rotation` | Tilt of the text or effect, degrees, counter-clockwise, -180..180. Without it an effect is tilted at random. |
 | `scale` | How large the text is against what the area would give it, 0.2..4. Above 1 it may reach out of the area. A mark is as large as the area's box times this. |
@@ -298,7 +299,7 @@ The environment variable `SDCL_PERSON_MODEL` points at any other file. The small
 `fonts.list_fonts()` returns `{display name: path}`; `font_names()` the names in list order:
 
 1. the user's own files in `fonts/` (`.ttf`, `.otf`, `.ttc`), git-ignored;
-2. the twenty-six bundled fonts in `fonts/bundled/`;
+2. the twenty-eight bundled fonts in `fonts/bundled/`;
 3. a few comic-looking system fonts, when installed.
 
 The display name is read from the font's name table. `font_sample(style, text, size)` renders a preview strip.

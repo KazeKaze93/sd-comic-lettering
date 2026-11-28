@@ -49,8 +49,8 @@ The built `ui/dist/index.html` with every relative asset address rewritten to wh
   "palettes": ["auto", "black on white", "pink", "..."],
   "moods": ["calm", "playful", "shout", "shaky", "rough", "custom"],
   "extras": ["none", "hearts", "..."],
-  "shapes": ["none", "oval", "box", "cloud", "burst", "thought", "wavy", "jagged", "dashed", "drip"],
-  "themes": ["light", "dark"],
+  "shapes": ["none", "oval", "box", "cloud", "burst", "thought", "wavy", "jagged", "dashed", "drip", "torn"],
+  "themes": ["light", "dark", "black"],
   "tails": ["none", "down-left", "..."],
   "placements": ["auto", "top", "..."],
   "symbols": ["♥", "♡", "..."],
@@ -185,7 +185,7 @@ The look as the page and the server exchange it. Keys and defaults are `web.DEFA
 | Fonts | `font`, `caption_font` (`"same as bubbles"` for the bubble font), `sfx_font` |
 | Lists | `bubble_colors`, `caption_colors`, `sfx_colors`, `bubble_mood`, `caption_mood`, `sfx_mood`, `caption_extras`, `sfx_extras`, `caption_bubble`, `caption_bubble_theme`, `caption_tail` |
 | Numbers | every numeric `Style` option, see [CORE.md](CORE.md#style) |
-| Colors | `drip` (drips from the letters, 0..1), `caption_bubble_glow` (a glow round the caption's bubble, 0..1), `gradient_angle` (degrees, every gradient), `caption_bubble_color`, `caption_bubble_color2` (the caption bubble's fill and its gradient, `auto` for the theme's), `caption_tail_angle` (the tail `custom`), `text_color2`, `sfx_color2` (bottom of a gradient, `auto` for none), `text_color`, `stroke_color`, `sfx_color` |
+| Colors | `extras_color` (the color of the marks around a text, `auto` for the text's), `drip` (drips from the letters, 0..1), `caption_bubble_glow` (a glow round the caption's bubble, 0..1), `gradient_angle` (degrees, every gradient), `caption_bubble_color`, `caption_bubble_color2` (the caption bubble's fill and its gradient, `auto` for the theme's), `caption_tail_angle` (the tail `custom`), `text_color2`, `sfx_color2` (bottom of a gradient, `auto` for none), `text_color`, `stroke_color`, `sfx_color` |
 | Outline of text on a bubble fill | `bubble_stroke_width`: a fraction of the font size, `0` (the default) for no outline. `bubble_stroke_color`: `"auto"` or `#RRGGBB`; `auto` is black on a light bubble fill and white on a dark one |
 | Switches | `uppercase` |
 
