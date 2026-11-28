@@ -75,7 +75,9 @@ In any text, `*word*` makes a word bigger (by `EMPHASIS_SCALE`, 1.3), and the ch
 | `bubble_mood`, `caption_mood`, `sfx_mood` | `calm`, `calm`, `shout` | A `MOODS` name. |
 | `caption_extras`, `sfx_extras` | `none` | An `EXTRAS` name: marks scattered around. |
 | `caption_bubble` | `none` | A `BUBBLE_SHAPES` name: draw a bubble for the caption. |
-| `caption_bubble_theme`, `caption_tail` | `light`, `none` | `BUBBLE_THEMES`, `TAILS`. `BUBBLE_SHAPES` are `none`, `oval`, `box`, `cloud`, `burst`, `thought`, `wavy`, `jagged`, `dashed`. The tail `custom` points where `caption_tail_angle` says. |
+| `caption_bubble_theme`, `caption_tail` | `light`, `none` | `BUBBLE_THEMES`, `TAILS`. `BUBBLE_SHAPES` are `none`, `oval`, `box`, `cloud`, `burst`, `thought`, `wavy`, `jagged`, `dashed`, `drip`. The tail `custom` points where `caption_tail_angle` says. |
+| `drip` | `0.0` | Drips run down from the underside of the letters of every kind of text: 0 none, 1 many and long. They are added to the letters' masks, so the fill and its outlines grow round them; nothing is added above the letters. `seed` changes them. |
+| `caption_bubble_glow` | `0.0` | A glow of the outline's color (the palette's fill, or the text color) round the caption's bubble, 0..1; the bubble itself stays where it is. |
 | `caption_tail_angle` | `45.0` | With `caption_tail` `custom`: degrees, 0 points right, 90 down (the screen's clockwise). |
 | `caption_bubble_color`, `caption_bubble_color2` | `auto` | The fill of the caption's bubble, and the color a gradient from it fades to. `auto` is the theme's own fill; the text takes dark or light ink to suit a fill of your own. |
 | `gradient_angle` | `0.0` | Degrees, for every gradient (a palette's, `text_color2`, `sfx_color2`, the bubble fill): 0 runs top to bottom, 90 left to right. 0 is drawn exactly as before. |

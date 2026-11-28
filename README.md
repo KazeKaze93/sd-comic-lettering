@@ -253,12 +253,17 @@ The caption has a few more lists:
 | List | What it does |
 |---|---|
 | **Position** | `auto`, `top`, `bottom`, `center` or a corner. With `auto` the script tries a band at the top or bottom, then a block in a corner, then the same a little smaller, and takes the first that is clear of bubbles and characters. |
-| **Put in a bubble** | Draws a bubble for the caption: `oval`, `box`, `cloud`, `burst`, `thought` (a cloud whose tail is small circles), `wavy` (an outline that shakes), `jagged` (a shout of thin spikes) or `dashed` (a whisper). |
+| **Put in a bubble** | Draws a bubble for the caption: `oval`, `box`, `cloud`, `burst`, `thought` (a cloud whose tail is small circles), `wavy` (an outline that shakes), `jagged` (a shout of thin spikes), `dashed` (a whisper) or `drip` (drips hang from its underside, one of them let go). |
 | **Bubble color** | `light`: white with a dark outline. `dark`: black, with the outline and text in the chosen colors. |
 | **Tail** | Which way the tail points, or none. `custom` aims it at any angle with `Tail direction, °` (0 points right, 90 down). |
+| **Bubble glow** | In `Bubbles` › `More…` of the caption, with a bubble drawn: a glow of the outline's color round it, none to strong. With a dark bubble and a bright text color it is the look of a glowing, dripping bubble. |
 | **Bubble fill**, **Fill gradient to** | In `Bubbles` › `More…` of the caption, with a bubble drawn: a fill color of your own, and a second color it fades to (`Gradient angle, °` turns it). The text takes dark or light ink to suit the fill. |
 
 ![The bubble shapes of a caption](docs/images/bubble-shapes.png)
+
+**Drips.** `Drips` in `All text` makes drips run down from the underside of the letters, of every kind of text: none at 0, many and long at 1. They have the color and the outline of the letters, and they are the same every time (`seed` changes them). With the `drip` bubble and `Bubble glow`:
+
+![Dripping text and bubbles with a glow](docs/images/drips.png)
 
 The last two appear once a bubble shape is chosen.
 
