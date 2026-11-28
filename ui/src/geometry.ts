@@ -88,9 +88,9 @@ export function bubbleShapes(template: BubbleTemplate): Shape[] {
         body.push(point(ax + (bx - ax) * t + nx * push, ay + (by - ay) * t + ny * push))
       }
     }
-  } else if (template.shape === 'box' || template.shape === 'message') {
-    // A box with rounded corners; a phone message's are rounder.
-    const r = (template.shape === 'message' ? 0.8 : 0.22) * Math.min(rx, ry)
+  } else if (template.shape === 'box' || template.shape === 'message' || template.shape === 'label') {
+    // A box with rounded corners; a phone message's are rounder, a label's nearly square.
+    const r = (template.shape === 'message' ? 0.8 : template.shape === 'label' ? 0.06 : 0.22) * Math.min(rx, ry)
     body = []
     const corners: [number, number, number][] = [
       [x1 - r, y0 + r, -90],
@@ -138,6 +138,30 @@ export function bubbleShapes(template: BubbleTemplate): Shape[] {
     shapes.push({
       type: 'polygon',
       points: [point(cx + side * (rx - 0.9 * r), y1 - 0.6 * r), point(cx + side * (rx + 0.45 * r), y1 + 0.3 * r), point(cx + side * (rx - 2 * r), y1)],
+    })
+  } else if (template.shape === 'label' && template.tail !== 'none') {
+    // A label points with an arrow: a shaft and a head in one piece, leaving the box's edge.
+    const turn = (TAIL_ANGLES[template.tail] * Math.PI) / 180
+    const dx = Math.cos(turn)
+    const dy = Math.sin(turn)
+    const size = Math.min(rx, ry)
+    const reach = Math.min(Math.abs(dx) > 1e-6 ? rx / Math.abs(dx) : 1e9, Math.abs(dy) > 1e-6 ? ry / Math.abs(dy) : 1e9)
+    const shaft = 0.2 * size
+    const head = 0.7 * size
+    const headLength = 0.6 * size
+    const along = (far: number, side: number): [number, number] => point(cx + dx * far - dy * side, cy + dy * far + dx * side)
+    const neck = reach + 1.8 * size - headLength
+    shapes.push({
+      type: 'polygon',
+      points: [
+        along(reach - 0.1 * size, shaft / 2),
+        along(neck, shaft / 2),
+        along(neck, head / 2),
+        along(reach + 1.8 * size, 0),
+        along(neck, -head / 2),
+        along(neck, -shaft / 2),
+        along(reach - 0.1 * size, -shaft / 2),
+      ],
     })
   } else if (template.tail !== 'none' && template.shape !== 'soft') {
     const angle = (TAIL_ANGLES[template.tail] * Math.PI) / 180
@@ -242,5 +266,5 @@ export function placeHandles(args: {
   return { knob, corner }
 }
 
-export const BUBBLE_SHAPES: BubbleShape[] = ['oval', 'box', 'torn', 'message', 'soft', 'cloud', 'burst', 'thought', 'wavy', 'jagged', 'drip']
+export const BUBBLE_SHAPES: BubbleShape[] = ['oval', 'box', 'label', 'torn', 'message', 'soft', 'cloud', 'burst', 'thought', 'wavy', 'jagged', 'drip']
 export const BUBBLE_TAILS: BubbleTail[] = ['none', 'down-left', 'down', 'down-right', 'left', 'right', 'up-left', 'up', 'up-right']
