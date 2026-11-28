@@ -15,7 +15,7 @@ from .detect import Bubble, detect_bubbles, edge_energy, erase_letters, luminanc
 from .fonts import DEFAULT_FONT, list_fonts, missing_glyphs
 from .people import person_mask
 from .render import (EXTRAS, MOODS, PALETTES, SYMBOLS, Paint, Style, _solid, block_size, bubble_shape,
-                     GLOW_REACH, _gradient, decorate, get_fonts, glow_around, layout, layout_shaped, line_heights, mark_tile, parse_color,
+                     DARK_THEMES, FLAT_THEMES, GLOW_REACH, THEME_BODIES, _gradient, decorate, get_fonts, glow_around, layout, layout_shaped, line_heights, mark_tile, parse_color,
                      parse_text, paste_centered, render_block, shape_score, stem_ratio, text_width)
 
 PLACEMENTS = ["auto", "top", "bottom", "center", "top-left", "top-right", "bottom-left",
@@ -347,8 +347,13 @@ def draw(image, scene):
 
 
 REGION_SFX = 1000  # the sound effects of regions are numbered from here
-BLACK_BODY = (10, 10, 10)             # the fill of a "black" bubble, and its outline
-DARK_FILLS = ("dark", "black")        # bubble fills the text is light on
+TREMOR_OUTLINE = 0.03                 # of the shorter side: the width given to wavy lines drawn along a polygon
+BLACK_BODY = THEME_BODIES["black"]    # the fill of a "black" bubble, and its outline
+DARK_FILLS = ("dark", "black", "blue")  # bubble fills the text is light on
+BUBBLE_FILLS = ("light", "dark", "black", "gray", "blue", "soft")  # what an area of text may be painted as first
+SOFT_BODY = (110, 110, 110)           # the color of a soft patch, which is half clear
+SOFT_AREA_ALPHA = 0.55
+SOFT_AREA_BLUR = 0.012                # of the image's height: how far a soft area's edge is smeared
 REGION_KINDS = ("text", "sfx", "keepout", "censor", "mark", "tone", "lines", "frame")
 PAINTED = ("censor", "tone", "lines", "frame")  # regions that are painted on the art, under the lettering
 TEXTLESS = ("keepout",) + PAINTED               # regions that carry no text
@@ -382,6 +387,20 @@ def _censor(image, mask, look, strength):
     return Image.composite(covered, image, Image.fromarray(mask.astype(np.uint8) * 255, "L"))
 
 
+def _paths_of(area, short_side):
+    # type: (Dict, int) -> List[Tuple[List[Tuple[float, float]], float]]
+    """The lines a region was drawn along, with the width to run beside them: a brush stroke's own
+    path and width, a polygon's outline (closed) at a thin default."""
+    paths = []
+    for shape in area["shapes"]:
+        points = [(x, y) for x, y in shape["points"]]
+        if shape["type"] == "stroke":
+            paths.append((points, shape["width"]))
+        elif shape["type"] == "polygon":
+            paths.append((points + points[:1], TREMOR_OUTLINE * short_side))
+    return paths
+
+
 def _lay_region(image, area, mask, seed):
     # type: (Image.Image, Dict, np.ndarray, int) -> Image.Image
     """One painted region laid on the image: a cover, a tone, lines or a frame."""
@@ -394,6 +413,8 @@ def _lay_region(image, area, mask, seed):
     if kind == "tone":
         cell = max(painting.TONE_FLOOR, int(round(painting.TONE_CELL * side * strength)))
         layer = painting.tone(mask, look, cell, angle, ink)
+    elif kind == "lines" and look == "tremor":
+        layer = painting.tremor(mask.shape, _paths_of(area, side), strength, ink, seed, side)
     elif kind == "lines":
         layer = painting.lines(mask, look, strength, angle, ink, seed, side)
     else:
@@ -496,7 +517,7 @@ def _regions(regions):
 
         clean.append({"id": str(region.get("id") or number)[:40], "kind": kind, "shapes": shapes[:200],
                       "text": "" if kind in TEXTLESS else text.replace("\r", "").strip(),
-                      "fill": region.get("fill") if kind == "text" and region.get("fill") in ("light", "dark", "black") else "none",
+                      "fill": region.get("fill") if kind == "text" and region.get("fill") in BUBBLE_FILLS else "none",
                       "rotation": number_of("rotation", -180.0, 180.0, None), "scale": number_of("scale", 0.2, 4.0, 1.0),
                       "follow": kind in ("text", "sfx") and region.get("follow") is True,
                       "flip": region.get("flip") is True,
@@ -714,9 +735,13 @@ def _draw_along(image, item, mask, style, accent):
 
 def _paint_area(image, mask, fill):
     """Paint a region as a bubble: a body with an outline around it. fill: "light", "dark" (a
-    light outline) or "black" (an outline of the body's own color, so none shows)."""
-    if fill == "black":
-        body, line = BLACK_BODY, BLACK_BODY
+    light outline), "black", "gray" or "blue" (an outline of the body's own color, so none
+    shows), or "soft" (a blurred, half-clear patch with no outline)."""
+    if fill == "soft":
+        patch = Image.fromarray((mask * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(max(3.0, SOFT_AREA_BLUR * image.height)))
+        return Image.alpha_composite(image.convert("RGBA"), _solid(SOFT_BODY, patch.point(lambda v: int(v * SOFT_AREA_ALPHA))))
+    if fill in FLAT_THEMES:
+        body, line = THEME_BODIES[fill], THEME_BODIES[fill]
     else:
         body, line = ((14, 14, 18), (245, 245, 245)) if fill == "dark" else ((250, 250, 250), (15, 15, 15))
     wide = max(2, int(round(0.004 * image.height)))
@@ -1487,7 +1512,7 @@ def _balloon_shape(lines, size, look, style):
     fill_mask, outline, (bx, by) = bubble_shape(style.caption_bubble, block_w, block_h, size,
                                                 style.caption_tail, style.seed, style.caption_tail_angle)
     # The bubble is placed by what is drawn, tail and spikes included.
-    bounds = outline.getbbox()
+    bounds = outline.getbbox() or fill_mask.getbbox()  # a soft bubble has no outline: its fill is the box
     if bounds:
         fill_mask, outline = fill_mask.crop(bounds), outline.crop(bounds)
         bx, by = bx - bounds[0], by - bounds[1]
@@ -1554,18 +1579,19 @@ def _draw_balloon(image, item, style, pal, precious):
     look = _fill_look(style, "caption")
     lines, size, x, y = _lines(item), item["size"], item["x"], item["y"]
     fill_mask, outline, bx, by = _balloon_shape(lines, size, look, style)
-    black = style.caption_bubble_theme == "black"           # black, with no outline to be seen
-    dark = style.caption_bubble_theme in ("dark", "black")
+    theme = style.caption_bubble_theme
+    flat = theme in FLAT_THEMES                              # black, gray, blue: no outline to be seen
+    dark = theme in DARK_THEMES
     own_fill = _optional_color(style.caption_bubble_color)   # a fill of your own: the theme only picks the rest
     fill_to = _optional_color(style.caption_bubble_color2)
-    body = own_fill or (BLACK_BODY if black else (14, 14, 18) if dark else (250, 250, 250))
+    body = own_fill or THEME_BODIES.get(theme) or ((14, 14, 18) if dark else (250, 250, 250))
     light = _brightness(body) > 128 if own_fill else not dark  # is the text on a light fill?
     if dark:
         letters = pal["fill"] if pal else _own_color(style, "caption", style.text_color, (255, 255, 255))
-        line = body if black else letters
+        line = body if flat else letters
         ink = pal["ink"] if pal and light else (0, 0, 0) if light else letters
     else:
-        line = (15, 15, 15)
+        line = body if flat else (15, 15, 15)
         ink = pal["ink"] if pal else _own_color(style, "caption", style.text_color, (0, 0, 0))
         if own_fill and not light and not pal:
             ink = _own_color(style, "caption", style.text_color, (255, 255, 255))

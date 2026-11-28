@@ -69,7 +69,10 @@ PALETTES = {
     "custom": "custom",
 }
 
-BUBBLE_SHAPES = ["none", "oval", "box", "cloud", "burst", "thought", "wavy", "jagged", "dashed", "drip", "torn"]
+BUBBLE_SHAPES = ["none", "oval", "box", "cloud", "burst", "thought", "wavy", "jagged", "dashed", "drip", "torn", "message", "soft"]
+MESSAGE_RADIUS = 1.0    # of the font size: how round the corners of a message bubble are, at most
+SOFT_BLUR = 0.5         # of the font size: how far the edge of a soft bubble is smeared
+SOFT_ALPHA = 0.55       # how solid the middle of a soft bubble is
 TORN_STEP = 0.55        # of the font size: the distance between the points along the edge of a torn box
 TORN_SPIKE = (0.06, 0.32)  # of the font size: how far a spike of a torn box reaches out, the least and the most
 DRIP_GAP = 0.2         # of the font size: the least room between two drips
@@ -88,7 +91,12 @@ DASH_SHARE = 0.55   # of each turn that is a dash, not a gap
 # The tail of a thought bubble: small circles leading away from it. Each is
 # (distance from the bubble's edge, share of the tail's length; radius, share of the font size).
 THOUGHT_DOTS = ((0.2, 0.34), (0.6, 0.23), (0.95, 0.14))
-BUBBLE_THEMES = ["light", "dark", "black"]  # "black": black with no outline to be seen, light letters
+# "black": black with no outline to be seen, light letters. "gray" and "blue": the fills of a phone's
+# messages, with no outline either; the blue one has light letters.
+BUBBLE_THEMES = ["light", "dark", "black", "gray", "blue"]
+THEME_BODIES = {"black": (10, 10, 10), "gray": (229, 229, 234), "blue": (45, 156, 255)}
+FLAT_THEMES = ("black", "gray", "blue")   # themes with no outline of their own to be seen
+DARK_THEMES = ("dark", "black", "blue")   # themes the letters are light on
 TAILS = {"none": None, "down-left": (-0.6, 1.0), "down": (0.0, 1.0), "down-right": (0.6, 1.0),
          "left": (-1.0, 0.25), "right": (1.0, 0.25), "up-left": (-0.6, -1.0), "up": (0.0, -1.0),
          "up-right": (0.6, -1.0), "custom": None}  # "custom": the direction is Style.caption_tail_angle
@@ -945,15 +953,18 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
     where the center of the text goes.
     """
     rng = random.Random(seed * 31 + 5)
-    if kind in ("box", "torn"):
+    if kind in ("box", "torn", "message"):
         a = text_w / 2.0 + size * 0.7
         b = text_h / 2.0 + size * 0.55
     else:
         a = text_w / 2.0 * 1.42 + size * 0.45
         b = text_h / 2.0 * 1.42 + size * 0.4
+    if kind == "soft":  # a soft edge needs room to fade out in
+        a, b = a * 1.1, b * 1.25
     tail_len = size * 0.9 + b * 0.3
     thick = max(2, int(round(size * 0.09)))
-    margin = int(tail_len + max(a, b) * 0.32 + thick + 4 + (b * 0.8 + size if kind == "drip" else 0))  # drips hang below
+    margin = int(tail_len + max(a, b) * 0.32 + thick + 4 + (b * 0.8 + size if kind == "drip" else 0)  # drips hang below
+                 + (size * 2 * SOFT_BLUR + size if kind == "soft" else 0))  # the blur of a soft patch reaches out
     scale = 3
     width = int(2 * a) + 2 * margin
     height = int(2 * b) + 2 * margin
@@ -992,6 +1003,16 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
             reach = (1.12 + rng.uniform(0.0, 0.3)) if index % 2 == 0 else (0.94 + rng.uniform(-0.04, 0.04))
             points.append((cx + a * reach * math.cos(angle), cy + b * reach * math.sin(angle)))
         draw.polygon(up(points), fill=255)
+    elif kind == "message":  # a phone message: a rounded box with a small hook at the lower corner
+        radius = min(b, size * MESSAGE_RADIUS)
+        draw.rounded_rectangle(up([(cx - a, cy - b), (cx + a, cy + b)]), radius=radius * scale, fill=255)
+        side = -1 if tail in ("down-left", "left", "up-left") else 1 if tail in ("down-right", "right", "up-right") else 0
+        if side:
+            draw.polygon(up([(cx + side * (a - radius * 0.9), cy + b - radius * 0.6),
+                             (cx + side * (a + size * 0.45), cy + b + size * 0.28),
+                             (cx + side * (a - radius * 2.0), cy + b)]), fill=255)
+    elif kind == "soft":  # a soft patch behind a thought or an aside: no outline, a blurred edge
+        draw.ellipse(up([(cx - a, cy - b), (cx + a, cy + b)]), fill=255)
     elif kind == "torn":  # a box with torn, spiky edges: the black caption boxes of a page
         draw.polygon(up(_torn_outline(cx, cy, a, b, size, rng)), fill=255)
     elif kind == "drip":  # an oval with drips hanging from its underside, one of them let go
@@ -1015,6 +1036,8 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
     direction = TAILS.get(tail)
     if tail == "custom":
         direction = (math.cos(math.radians(tail_angle)), math.sin(math.radians(tail_angle)))
+    if kind in ("message", "soft"):
+        direction = None  # a message has its hook, a soft patch no tail
     if direction is not None:
         length = math.hypot(*direction)
         dx, dy = direction[0] / length, direction[1] / length
@@ -1031,6 +1054,9 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
                              (root[0] + dy * half, root[1] - dx * half),
                              (edge[0] + dx * tail_len, edge[1] + dy * tail_len)]), fill=255)
     fill_mask = big.resize((width, height), Image.LANCZOS)
+    if kind == "soft":
+        fill_mask = fill_mask.filter(ImageFilter.GaussianBlur(size * SOFT_BLUR)).point(lambda v: int(v * SOFT_ALPHA))
+        return fill_mask, Image.new("L", fill_mask.size, 0), (cx, cy)  # no outline at all
     outline = fill_mask.filter(ImageFilter.MaxFilter(2 * min(thick, 15) + 1))
     if kind == "dashed":  # a whisper: the outline in dashes
         wedges = Image.new("L", outline.size, 0)

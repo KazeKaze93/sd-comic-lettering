@@ -7,14 +7,14 @@ with the image.
 """
 import math
 import random
-from typing import Tuple
+from typing import List, Tuple
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage as ndi
 
 TONE_LOOKS = ("dots", "hatch", "cross", "fade")
-LINES_LOOKS = ("focus", "speed")
+LINES_LOOKS = ("focus", "speed", "tremor")
 FRAME_LOOKS = ("border", "double", "dark")
 
 TONE_CELL = 0.012      # of the shorter side: the pitch of a tone's dots or lines, with strength 1
@@ -31,6 +31,12 @@ FOCUS_HOLE = 0.35      # of the area's half-size: the clear middle the rays stop
 FOCUS_JITTER = 0.25    # how much the rays' inner ends differ, of the hole
 FOCUS_SPREAD = 0.006   # radians: the angle at which a ray widens, at most, with the base number of rays
 SOFTEN = 0.6           # pixels of blur that smooth the edges of drawn lines
+TREMOR_LANE = 0.55     # of the brush width: how far from the path the wavy lines run, on each side
+TREMOR_WAVE = 1.1      # of the brush width: the length of one wave
+TREMOR_SWING = 0.14    # of the brush width: how far a wavy line swings from its lane
+TREMOR_DASH = (1.5, 4.0)   # of a wave: the length of a stretch of line
+TREMOR_GAP = (0.5, 1.6)    # of a wave: the gap between two stretches
+TREMOR_WIDTH = 0.0035  # of the shorter side: how thick a wavy line is
 FRAME_WIDTH = 0.008    # of the shorter side: the width of a frame's border, with strength 1
 FRAME_FLOOR = 2       # pixels
 WINDOW_FILL = (14, 14, 18)
@@ -112,6 +118,46 @@ def lines(mask, look, strength, angle, ink, seed, short_side):
                          (cx + inner * math.cos(theta), cy + inner * math.sin(theta))], fill=255)
     soft = np.asarray(canvas.filter(ImageFilter.GaussianBlur(SOFTEN)), dtype=np.float32) / 255.0
     return _layer(ink, soft * mask)
+
+
+def tremor(shape, paths, strength, ink, seed, short_side):
+    # type: (Tuple[int, int], List[Tuple[List[Tuple[float, float]], float]], float, Tuple[int, int, int], int, int) -> Image.Image
+    """Wavy broken lines that run along the paths, on both sides: the shiver drawn along the
+    outline of a body that shakes. A path is (points, width): the brush's own width for a
+    stroke. Not clipped to the area: the lines stand just beside the stroke."""
+    height, width = shape
+    rng = random.Random(seed)
+    canvas = Image.new("L", (width, height), 0)
+    pen = ImageDraw.Draw(canvas)
+    lanes = [-TREMOR_LANE, TREMOR_LANE] + ([0.0] if strength > 1.5 else [])
+    for points, wide in paths:
+        if len(points) < 2:
+            continue
+        steps = np.array(points, dtype=np.float64)
+        length = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(steps, axis=0).T))])
+        total = float(length[-1])
+        if total < 1.0:
+            continue
+        along = np.arange(0.0, total, 2.0)
+        xs, ys = np.interp(along, length, steps[:, 0]), np.interp(along, length, steps[:, 1])
+        dx, dy = np.gradient(xs), np.gradient(ys)
+        norm = np.maximum(np.hypot(dx, dy), 1e-6)
+        nx, ny = -dy / norm, dx / norm  # beside the path
+        wave = max(10.0, wide * TREMOR_WAVE)
+        for lane in lanes:
+            position = rng.uniform(0.0, wave)
+            while position < total:
+                dash = rng.uniform(*TREMOR_DASH) * wave
+                end = min(total, position + dash)
+                index = np.nonzero((along >= position) & (along <= end))[0]
+                if len(index) > 1:
+                    swing = wide * TREMOR_SWING * np.sin(2 * math.pi * along[index] / wave + rng.uniform(0, 6.28))
+                    offset = wide * lane + swing
+                    line = [(float(xs[i] + nx[i] * o), float(ys[i] + ny[i] * o)) for i, o in zip(index, offset)]
+                    pen.line(line, fill=255, width=max(2, int(round(short_side * TREMOR_WIDTH * rng.uniform(0.8, 1.3)))), joint="curve")
+                position = end + rng.uniform(*TREMOR_GAP) * wave
+    soft = np.asarray(canvas.filter(ImageFilter.GaussianBlur(SOFTEN)), dtype=np.float32) / 255.0
+    return _layer(ink, soft)
 
 
 def frame(mask, look, width, ink):
