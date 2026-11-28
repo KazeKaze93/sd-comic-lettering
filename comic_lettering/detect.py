@@ -55,7 +55,8 @@ def detect_bubbles(rgb, white_threshold=120, min_area=0.0015, max_area=0.6,
            max_area, min_outline)
     found = _FOUND.get(key)
     if found is None:
-        found = [item["bubble"] for item in scan(rgb, white_threshold, min_area, max_area) if is_bubble(item, min_outline)]
+        found = [_take_in_letters(item["bubble"]) for item in scan(rgb, white_threshold, min_area, max_area)
+                 if is_bubble(item, min_outline)]
         while len(_FOUND) >= 6:
             _FOUND.pop(next(iter(_FOUND)))
         _FOUND[key] = found
@@ -84,14 +85,21 @@ def is_bubble(item, min_outline=0.8):
                 and 0.45 <= item["extent"] < 0.96 and item["outline"] >= max(min_outline, 0.85)
                 and item["body"] >= 0.55 and item["line_contrast"] >= 80.0)
     color = item["bubble"].color
+    bright = color[0] * 0.299 + color[1] * 0.587 + color[2] * 0.114
+    if bright < DIM_FILL and item["outline"] < DIM_OUTLINE:
+        # A dim gray fill with a line most of the way round: a face or a wall in a dark
+        # scene. The real bubbles of a muted palette are closed all round.
+        return False
     if max(color) - min(color) > 32:
         # A tinted fill (cream, beige paper) is also what skin in a dim scene looks like:
         # a face passed as a bubble. Measured on real generations, paper bubbles are
         # bright (181), flat (0.70) and plump with a closed outline; the face was dim
-        # (139), less flat (1.18) and less convex (0.89).
+        # (139), less flat (1.18) and less convex (0.89). A cream bubble full of large
+        # letters is less flat than that; it passes when it is bright and closed all round.
         if not (sum(color) / 3.0 >= 160 and item["flatness"] <= 0.9 and item["solidity"] >= 0.93
                 and item["outline"] >= max(min_outline, 0.9)):
-            return False
+            return (bright >= RAGGED_BRIGHT and item["outline"] >= max(min_outline, RAGGED_OUTLINE)
+                    and (_is_smooth(item, min_outline) or _is_ragged(item, min_outline)))
     if item["share"] < SMALL:
         # Small ones (the detector used to stop at SMALL): cuffs, window panes and the
         # insides of big letters are just as flat and outlined. On real generations a
@@ -99,29 +107,47 @@ def is_bubble(item, min_outline=0.8):
         # look-alikes are thinner or more ragged (extent up to 0.67).
         return (item["flatness"] <= 1.0 and item["solidity"] >= 0.95 and 0.7 <= item["extent"] < 0.96
                 and item["outline"] >= max(min_outline, 0.95) and item["body"] >= 0.55)
-    return ((item["flatness"] <= 1.3 and item["solidity"] >= 0.85
-             and 0.45 <= item["extent"] < 0.96 and item["outline"] >= min_outline
-             and item["body"] >= 0.55)
-            or _is_ragged(item, min_outline))
+    return _is_smooth(item, min_outline) or _is_ragged(item, min_outline)
+
+
+SMOOTH_FLATNESS = 1.4  # large letters in a bubble make its fill less flat: 1.33 on a real one
+
+
+def _is_smooth(item, min_outline):
+    return (item["flatness"] <= SMOOTH_FLATNESS and item["solidity"] >= 0.85
+            and 0.45 <= item["extent"] < 0.96 and item["outline"] >= min_outline
+            and item["body"] >= 0.55)
 
 
 # A bubble with spikes or scallops (a shout, a burst) is much less convex than a smooth one, so
 # it fails the solidity test above. What keeps look-alikes out then is everything else being
 # stricter: a clean fill, a closed outline, a size that is not small, and no tint.
-RAGGED_SOLIDITY = 0.60  # drawn bursts and jagged shouts measure 0.64 to 0.81, a real generated one 0.81;
-                        # none of 49 scenes without bubbles passes even at 0.50, the rest of the rule is strict
-RAGGED_FLATNESS = 1.1   # as flat as the smooth ones are (0.96 on the real one)
-RAGGED_OUTLINE = 0.9    # a line right round it
-RAGGED_SHARE = 0.012    # of the image: a spiky speck is a splash of foam, a star, a cuff
+# Measured on two corpora of generated scenes: 49 without bubbles, then 16 with jagged, cloud and
+# wavy bubbles and 16 without. Real jagged bubbles full of shouted letters measured flatness 1.14
+# to 2.02, solidity 0.55 to 0.79, extent 0.40 to 0.65, a line 0.967 to 1.0 of the way round, and
+# fills of brightness 205 and up. Nothing in the scenes without bubbles is bright, closed all round
+# and that large at once.
+RAGGED_SOLIDITY = 0.52  # spikes: the real ones 0.55 to 0.79
+RAGGED_FLATNESS = 2.1   # large letters fill a shout: up to 2.02 on a real one
+RAGGED_EXTENT = 0.38    # long spikes leave much of the box empty: 0.40 on a real one
+RAGGED_OUTLINE = 0.96   # a line right round it: 0.967 and up on the real ones
+RAGGED_SHARE = 0.009    # of the image: a spiky speck is a splash of foam, a star, a cuff
+RAGGED_BRIGHT = 190     # the fill's brightness: a pale wall or skin in shade is darker
+RAGGED_BODY = 0.6
+DIM_FILL = 160          # a fill darker than this ...
+DIM_OUTLINE = 0.95      # ... has to be closed all round: two dim false finds had 0.82 and 0.93
 
 
 def _is_ragged(item, min_outline):
     """A bright, flat, closed bubble that is not convex. Measured on generated scenes without
     any bubble (white dresses with lace, foam, clouds, fur, stickers, starbursts), none passes;
     spiky bubbles, drawn and generated, do."""
+    color = item["bubble"].color
+    bright = color[0] * 0.299 + color[1] * 0.587 + color[2] * 0.114
     return (item["share"] >= RAGGED_SHARE and item["flatness"] <= RAGGED_FLATNESS
-            and item["solidity"] >= RAGGED_SOLIDITY and 0.45 <= item["extent"] < 0.96
-            and item["outline"] >= max(min_outline, RAGGED_OUTLINE) and item["body"] >= 0.55)
+            and item["solidity"] >= RAGGED_SOLIDITY and RAGGED_EXTENT <= item["extent"] < 0.96
+            and item["outline"] >= max(min_outline, RAGGED_OUTLINE) and item["body"] >= RAGGED_BODY
+            and bright >= RAGGED_BRIGHT)
 
 
 def _reading_order(bubbles, rtl):
@@ -231,18 +257,9 @@ def _scan_pass(rgb, lum, flat, dark_fill, min_area, max_area):
             on_border += int(filled[:, -1].sum())
         perimeter = int(edge.sum()) + on_border
         outline = covered / float(perimeter) if perimeter else 0.0
-        # Drop the tail: keep what survives an opening with a large radius.
-        radius = max(2.0, 0.10 * np.sqrt(filled_area))
-        dist = ndi.distance_transform_edt(np.pad(filled, 1))[1:-1, 1:-1]
-        core = dist > radius
-        core_labels, core_count = ndi.label(core)
-        if core_count == 0:
+        body = _body(filled)
+        if body is None:
             continue
-        if core_count > 1:
-            sizes = np.bincount(core_labels.ravel())
-            sizes[0] = 0
-            core = core_labels == int(sizes.argmax())
-        body = (ndi.distance_transform_edt(~core) <= radius) & filled
         bubble = Bubble(y0, x0, comp, filled, body, color)
         if dark_fill:
             bubble.dark = True
@@ -258,6 +275,62 @@ def _scan_pass(rgb, lum, flat, dark_fill, min_area, max_area):
             "line_contrast": contrast,
             "body": float(body.sum()) / filled_area,
         }
+
+
+def _body(filled):
+    """The bubble without its tail: what survives an opening with a large radius, or None."""
+    radius = max(2.0, 0.10 * np.sqrt(float(filled.sum())))
+    dist = ndi.distance_transform_edt(np.pad(filled, 1))[1:-1, 1:-1]
+    core = dist > radius
+    core_labels, core_count = ndi.label(core)
+    if core_count == 0:
+        return None
+    if core_count > 1:
+        sizes = np.bincount(core_labels.ravel())
+        sizes[0] = 0
+        core = core_labels == int(sizes.argmax())
+    return (ndi.distance_transform_edt(~core) <= radius) & filled
+
+
+LETTER_STROKE = 0.12   # of the square root of a bubble's area: the widest letter stroke closed over
+BAY_OPEN = 0.12        # the share of a bay's edge that may face away from the bubble: 0.25 took in gaps between spikes
+
+
+def _take_in_letters(bubble):
+    # type: (Bubble) -> Bubble
+    """The bubble with the letters that touch its outline taken in. Such a letter is not a hole
+    in the fill, so it was left on the page and the text had to keep off it; a shout drawn with
+    huge letters had almost no room left. A letter makes a bay in the fill: narrow strokes, with
+    fill on nearly every side. The gaps between the spikes of a jagged outline are open to the
+    outside instead, and stay out."""
+    if bubble.dark:
+        return bubble
+    filled = bubble.filled
+    r = max(2, int(round(LETTER_STROKE * np.sqrt(float(filled.sum())))))
+    yy, xx = np.ogrid[-r:r + 1, -r:r + 1]
+    disk = xx * xx + yy * yy <= r * r
+    padded = np.pad(filled, r + 1)
+    closed = ndi.binary_fill_holes(ndi.binary_closing(padded, structure=disk))[r + 1:-(r + 1), r + 1:-(r + 1)]
+    bays = closed & ~filled
+    if not bays.any():
+        return bubble
+    labels, count = ndi.label(bays)
+    outside = ~closed
+    taken = np.zeros_like(filled)
+    for index in range(1, count + 1):
+        bay = labels == index
+        edge = ndi.binary_dilation(bay) & ~bay
+        if edge.any() and (edge & outside).sum() <= BAY_OPEN * edge.sum():
+            taken |= bay
+    if not taken.any():
+        return bubble
+    grown = ndi.binary_fill_holes(filled | taken)
+    body = _body(grown)
+    if body is None:
+        return bubble
+    wider = Bubble(bubble.y0, bubble.x0, bubble.comp, grown, body, bubble.color)
+    wider.dark, wider.outline_color = bubble.dark, bubble.outline_color
+    return wider
 
 
 def erase_letters(rgb, bubble):
