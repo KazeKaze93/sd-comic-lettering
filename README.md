@@ -296,13 +296,21 @@ With the Brush, paint the place where text should go; the same field opens besid
 
 ![A brush stroke with its text field on the image, and its card in the panel](docs/images/editor-brush.png)
 
+### Marks and covers
+
+With the brush in hand, the section first asks what the area will be: `Text`, `Effect`, `Mark`, `Censor` or `Keep out`. Paint a bar over a detail to cover it, or paint a small blob where a mark goes (a drop of sweat, a pair of hearts, a flash) and pick the mark from the bar of marks in the field that opens: the mark takes the size and the place of what you painted, and `Size, %` and `Tilt, °` change it. Marks of every kind can also stand around a caption or an effect (`Marks around`), now with `tremble lines` and `speed lines`.
+
+The marks the picker offers are in groups; `Faces and motion` holds the newest: a pair of heart eyes, rolled-up eyes, a tongue, drool, tremble lines, speed lines and a flash.
+
 ### The picked area and the others
 
 Click an area with the Arrow, or click its row, to pick it. The field with its text opens on the image, with its own bar of marks; handles appear on the area; and its row in the section becomes a card with its settings.
 
 | On the card | What it does |
 |---|---|
-| `Text` / `Effect` / `Keep out` | What the area is for. `Text`: the text is fitted in, as large as the shape allows. `Effect`: the text is one sound effect, sized to the area and put in its middle. `Keep out`: nothing the script places lands there; use it to protect a face or a detail. |
+| `Text` / `Effect` / `Mark` / `Censor` / `Keep out` | What the area is for. `Text`: the text is fitted in, as large as the shape allows. `Effect`: the text is one sound effect, sized to the area and put in its middle. `Mark`: one mark stands in the area, as large as it. `Censor`: the art under the area is covered. `Keep out`: nothing the script places lands there; use it to protect a face or a detail. |
+| `Black` / `White` / `Mosaic` / `Blur`, `Strength, %` | For `Censor`: a flat bar, or a mosaic or a blur whose squares or reach grow with the strength. The cover lies on the art, under any lettering. |
+| `Mark color` | For `Mark`: `auto` is white with a dark outline, or pick a color. The mark itself is picked from the bar of marks in the field on the image. |
 | Shape and `Tail` | For a ready-made bubble: its shape and tail can still be changed. |
 | `On the art` / `Light bubble` / `Dark bubble` | For `Text`: draw it with the caption's outline, or paint the area as a bubble first, so that any shape you paint becomes a bubble. |
 | `Write along the brush stroke`, `Turn the text round` | For an area with a brush stroke, see above. |

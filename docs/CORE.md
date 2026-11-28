@@ -132,6 +132,9 @@ Every item has `kind`, `text`, `size` (font size in pixels) and `lines` (the tex
 | `sfx` | A sound effect | `sfx:<index>` | `x`, `y`, `nominal` (its size before tilting), `room` (the box it reserves), `rotation`, `index` |
 | `region` | Text fitted into a hand-drawn area | `region:<id>` | `region` (index into `scene["regions"]`), `cx`, `cy`, `fill` |
 | `path` | Text along a brush stroke | `region:<id>` | `region`, `path` (the smoothed centre line), `voice`, `fill` |
+| `mark` | One mark standing in a hand-drawn area | `region:<id>` | `region`, `cx`, `cy`, `size` (its side), `mark` (the shape name), `color`, `rotation` |
+
+A censor region adds no item: `draw()` covers the art from `scene["regions"]` before anything is lettered, and `info["censored"]` counts them.
 
 A sound effect that belongs to a region carries `"region": "<region id>"`, and its `index` starts at `1000` (`REGION_SFX`): adding or removing an ordinary effect does not change how the effects of regions are drawn.
 
@@ -177,7 +180,7 @@ The round trip the editor makes: read an item from the scene, send back a pin wi
 ```python
 regions = [{
     "id": "a",
-    "kind": "text",                       # "text" | "sfx" | "keepout"
+    "kind": "text",                       # "text" | "sfx" | "keepout" | "censor" | "mark"
     "text": "Not one more step.",
     "fill": "light",                      # "none" | "light" | "dark"; kind "text" only
     "shapes": [{"type": "polygon", "points": [[600, 880], [860, 880], [860, 1080], [600, 1080]]}],
@@ -188,11 +191,13 @@ regions = [{
 
 | Key | Meaning |
 |---|---|
-| `kind` | `text`: the text is fitted into the area as into a bubble. `sfx`: the text is one sound effect, sized to the area and put in its middle. `keepout`: nothing placed automatically may land there. |
+| `kind` | `text`: the text is fitted into the area as into a bubble. `sfx`: the text is one sound effect, sized to the area and put in its middle. `keepout`: nothing placed automatically may land there. `censor`: the art under the area is covered, see `look`. `mark`: one mark (a character of the picker, `render.SYMBOLS`) stands in the area: its `text` holds it, the first one found is used, and a text with none draws nothing. |
+| `look` | `censor` only: `bar` (black, the default), `white`, `mosaic` (squares of one color) or `blur`. `scale` is the strength of a mosaic or a blur: the size of its squares, the reach of its blur. A censor is drawn on the art before any lettering, so text and marks stay on top of it; nothing placed automatically lands on it. A scene with a censor and nothing else is not empty. |
+| `color` | `mark` only: `#RRGGBB`. Without it the mark is white with a dark outline; with it, the outline is dark on a light color and light on a dark one. |
 | `fill` | `none`: the text gets the caption's outline. `light` / `dark`: the area is painted as a bubble first. |
 | `shapes` | What the area is made of, in the order it was drawn. Up to 200 shapes, 4000 points each. |
 | `rotation` | Tilt of the text or effect, degrees, counter-clockwise, -180..180. Without it an effect is tilted at random. |
-| `scale` | How large the text is against what the area would give it, 0.2..4. Above 1 it may reach out of the area. |
+| `scale` | How large the text is against what the area would give it, 0.2..4. Above 1 it may reach out of the area. A mark is as large as the area's box times this. |
 | `follow` | The text runs along the region's longest brush stroke and bends with it, in the direction the stroke was drawn. Letters are about 0.6 of the brush width tall. |
 | `flip` | With `follow`: along the stroke the other way round. |
 
