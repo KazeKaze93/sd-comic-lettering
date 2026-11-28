@@ -1,6 +1,4 @@
 """ComfyUI node: place it between VAE Decode and Save Image."""
-import json
-
 import numpy as np
 import torch
 from PIL import Image
@@ -21,15 +19,7 @@ def node_tab(unique_id):
 
 def read_layout(layout):
     """What the editor placed and drew by hand, from the node's hidden field: (pins, regions)."""
-    try:
-        data = json.loads(layout) if layout else {}
-    except (TypeError, ValueError):
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
-    pins = data.get("pins") if isinstance(data.get("pins"), dict) else {}
-    regions = data.get("regions") if isinstance(data.get("regions"), list) else []
-    return pins, regions
+    return web.read_layout(layout)
 
 
 def sfx_fonts():
@@ -114,6 +104,9 @@ class ComicLettering(object):
             # and the new widgets take their defaults.
             "bubble_stroke_width": num(0.0, 0.0, 0.3, 0.01),
             "bubble_stroke_color": text(),
+            # The bottom of a gradient from text_color / sfx_color, with the colors set to custom.
+            "text_color2": text(),
+            "sfx_color2": text(),
         }, "hidden": {"unique_id": "UNIQUE_ID"}}
 
     RETURN_TYPES = ("IMAGE",)

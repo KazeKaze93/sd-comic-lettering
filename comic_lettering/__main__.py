@@ -1,10 +1,42 @@
 """CLI for quick tests: python -m comic_lettering in.png out.png --text "Hello"."""
 import argparse
+import io
+import json
+from typing import Any, List, Tuple
 
 from PIL import Image
 
 from . import PLACEMENTS, Style, font_names, letter
-from .web import log_warnings
+from .web import CHOICES, log_warnings, read_layout
+
+TRUE_WORDS = ("1", "true", "yes", "on")
+FONT_OPTIONS = ("font", "sfx_font", "caption_font")  # names of fonts; caption_font may also be empty
+
+
+def option_value(style, name, value):
+    # type: (Style, str, str) -> Any
+    """The text of --opt NAME=VALUE as the type of the option it sets.
+
+    Raises ValueError, with a message that says what was wrong, for a value the option
+    does not take: a number that is not one, a name that is not on the option's list."""
+    current = getattr(style, name)
+    if isinstance(current, bool):  # before int: bool is an int, and bool("false") is True
+        return value.strip().lower() in TRUE_WORDS
+    if isinstance(current, (int, float)):
+        return type(current)(value)
+    allowed = font_names() + [""] if name in FONT_OPTIONS else CHOICES.get(name)
+    if allowed is not None and value not in allowed:
+        raise ValueError("%s is not one of: %s" % (value, ", ".join(item for item in allowed if item)))
+    return value
+
+
+def read_layout_file(path):
+    # type: (str) -> Tuple[dict, List]
+    """The pins and regions in a JSON file, {"pins": {...}, "regions": [...]}; see arrange()."""
+    with io.open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    json.loads(text)  # a file that is not JSON is an error here, where read_layout would shrug it off
+    return read_layout(text)
 
 
 def main():
@@ -37,9 +69,12 @@ def main():
     parser.add_argument("--text-color", default="auto")
     parser.add_argument("--stroke-color", default="auto")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--layout", metavar="FILE",
+                        help='what was placed and drawn by hand, a JSON file: {"pins": {...}, "regions": [...]}; '
+                             "see arrange() in docs/CORE.md")
     parser.add_argument("--opt", action="append", default=[], metavar="NAME=VALUE",
                         help="any other Style option, e.g. --opt caption_colors=pink "
-                             "--opt sfx_mood=shaky --opt caption_bubble=oval")
+                             "--opt sfx_mood=shaky --opt caption_bubble=oval --opt text_color2=#ff00aa")
     args = parser.parse_args()
     style = Style(font=args.font, uppercase=not args.no_uppercase, text_color=args.text_color,
                   stroke_color=args.stroke_color, stroke_width=args.stroke_width,
@@ -54,13 +89,21 @@ def main():
         name, _, value = item.partition("=")
         if not hasattr(style, name):
             parser.error("unknown option: " + name)
-        current = getattr(style, name)
-        setattr(style, name, type(current)(value) if isinstance(current, (int, float)) else value)
+        try:
+            setattr(style, name, option_value(style, name, value))
+        except ValueError as problem:
+            parser.error("--opt %s: %s" % (name, problem))
+    pins, regions = {}, []
+    if args.layout:
+        try:
+            pins, regions = read_layout_file(args.layout)
+        except (IOError, OSError, ValueError) as problem:
+            parser.error("--layout: %s" % problem)
     image, info = letter(Image.open(args.src), args.text.replace("\\n", "\n"),
                          caption=args.caption.replace("\\n", "\n"), spill=not args.no_spill,
                          placement=args.placement, style=style, erase=not args.no_erase,
                          white_threshold=args.white_threshold, numbers=args.numbers,
-                         sfx=args.sfx.replace("\\n", "\n"))
+                         sfx=args.sfx.replace("\\n", "\n"), pins=pins, regions=regions)
     image.save(args.dst)
     print(info)
     log_warnings(info)

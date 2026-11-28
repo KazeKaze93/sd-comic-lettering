@@ -63,7 +63,10 @@ PALETTES = {
     "custom": "custom",
 }
 
-BUBBLE_SHAPES = ["none", "oval", "box", "cloud", "burst"]
+BUBBLE_SHAPES = ["none", "oval", "box", "cloud", "burst", "thought"]
+# The tail of a thought bubble: small circles leading away from it. Each is
+# (distance from the bubble's edge, share of the tail's length; radius, share of the font size).
+THOUGHT_DOTS = ((0.2, 0.34), (0.6, 0.23), (0.95, 0.14))
 BUBBLE_THEMES = ["light", "dark"]
 TAILS = {"none": None, "down-left": (-0.6, 1.0), "down": (0.0, 1.0), "down-right": (0.6, 1.0),
          "left": (-1.0, 0.25), "right": (1.0, 0.25), "up-left": (-0.6, -1.0), "up": (0.0, -1.0),
@@ -83,7 +86,8 @@ class Style(object):
                  caption_mood="calm", sfx_mood="shout", caption_extras="none",
                  sfx_extras="none", caption_bubble="none", caption_bubble_theme="light",
                  caption_tail="none", size_jitter=0.0, line_tilt=0.0, line_shift=0.0,
-                 rough=0.0, bubble_stroke_width=0.0, bubble_stroke_color="auto"):
+                 rough=0.0, bubble_stroke_width=0.0, bubble_stroke_color="auto",
+                 text_color2="auto", sfx_color2="auto"):
         self.font = font
         self.uppercase = uppercase
         self.text_color = text_color      # "auto" or "#RRGGBB"; used by the "custom" colors
@@ -126,6 +130,8 @@ class Style(object):
         self.rough = rough                # 0..1 ragged, angular letter edges
         self.bubble_stroke_width = bubble_stroke_width  # fraction of the font size; text on a bubble fill; 0 = no outline
         self.bubble_stroke_color = bubble_stroke_color  # "auto" or "#RRGGBB"; with any colors, not only "custom"
+        self.text_color2 = text_color2    # "auto" or "#RRGGBB": the bottom of a gradient from text_color; "custom" colors, bubbles and caption
+        self.sfx_color2 = sfx_color2      # the same for sound effects, from sfx_color
 
 
 class Paint(object):
@@ -826,7 +832,7 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed):
 
     if kind == "box":
         draw.rounded_rectangle(up([(cx - a, cy - b), (cx + a, cy + b)]), radius=size * 0.5 * scale, fill=255)
-    elif kind == "cloud":
+    elif kind in ("cloud", "thought"):  # a thought bubble is a cloud with a tail of small circles
         radius = 0.36 * min(a, b)
         draw.ellipse(up([(cx - a + radius * 0.6, cy - b + radius * 0.6),
                          (cx + a - radius * 0.6, cy + b - radius * 0.6)]), fill=255)
@@ -853,11 +859,16 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed):
         dx, dy = direction[0] / length, direction[1] / length
         angle = math.atan2(dy * a, dx * b)  # where the ray leaves the ellipse
         edge = (cx + a * math.cos(angle), cy + b * math.sin(angle))
-        root = (cx + a * 0.78 * math.cos(angle), cy + b * 0.78 * math.sin(angle))
-        half = size * 0.42
-        draw.polygon(up([(root[0] - dy * half, root[1] + dx * half),
-                         (root[0] + dy * half, root[1] - dx * half),
-                         (edge[0] + dx * tail_len, edge[1] + dy * tail_len)]), fill=255)
+        if kind == "thought":
+            for along, wide in THOUGHT_DOTS:
+                px, py = edge[0] + dx * tail_len * along, edge[1] + dy * tail_len * along
+                draw.ellipse(up([(px - size * wide, py - size * wide), (px + size * wide, py + size * wide)]), fill=255)
+        else:
+            root = (cx + a * 0.78 * math.cos(angle), cy + b * 0.78 * math.sin(angle))
+            half = size * 0.42
+            draw.polygon(up([(root[0] - dy * half, root[1] + dx * half),
+                             (root[0] + dy * half, root[1] - dx * half),
+                             (edge[0] + dx * tail_len, edge[1] + dy * tail_len)]), fill=255)
     fill_mask = big.resize((width, height), Image.LANCZOS)
     outline = fill_mask.filter(ImageFilter.MaxFilter(2 * min(thick, 15) + 1))
     return fill_mask, outline, (cx, cy)

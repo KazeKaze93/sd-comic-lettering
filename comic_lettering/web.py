@@ -100,6 +100,7 @@ def _marks():
 DEFAULTS = {
     "placement": "auto", "font": "", "spill": True, "uppercase": True, "erase": True,
     "bubble_size": 9.0, "bubble_min_size": 1.5, "free_size": 5.5, "text_color": "auto",
+    "text_color2": "auto", "sfx_color2": "auto",  # bottom of a gradient from text_color / sfx_color; "auto": none
     "stroke_color": "auto", "stroke_width": 0.12, "shadow": 0.5, "jitter": 0.3, "arc": 0.0,
     "bubble_stroke_color": "auto", "bubble_stroke_width": 0.0,  # 0: no outline, the look of before
     "rotation": 0.0, "soften": 0.4, "grain": 0.0, "opacity": 1.0, "margin": 0.08,
@@ -177,6 +178,21 @@ def merge_values(given):
         elif isinstance(value, type(DEFAULTS[key])) or isinstance(value, str):
             values[key] = value
     return clean_values(values)
+
+
+def read_layout(text):
+    # type: (str) -> Tuple[Dict, List]
+    """What was placed and drawn by hand, from JSON text: (pins, regions). Anything that is
+    not an object with a "pins" object and a "regions" list gives {} and [] for that part."""
+    try:
+        data = json.loads(text) if text else {}
+    except (TypeError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    pins = data.get("pins") if isinstance(data.get("pins"), dict) else {}
+    regions = data.get("regions") if isinstance(data.get("regions"), list) else []
+    return pins, regions
 
 
 def _read_file():

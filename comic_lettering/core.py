@@ -31,13 +31,14 @@ LARGEST_SIZE = 30.0  # % of image height: the largest font size any text is give
 FLOOR_SIZE = 0.012   # share of image height: no text is drawn smaller, readable or not
 FLOOR_PX = 8         # the same in pixels, for small images
 SHRINK = 0.93        # the step down from one font size tried to the next
+NOT_A_COLOR = (-1, -1, -1)  # what parse_color returns for text that is no color, to tell it from a real one
 BREAKS_DROPPED = (u"Bubble %d: the line breaks typed with \"|\" do not fit, "
                   u"so its text was wrapped automatically.")
 
 
 def letter(image, text="", caption="", spill=True, placement="auto", style=None, erase=True,
-           white_threshold=120, rtl=False, numbers=False, sfx=""):
-    # type: (Image.Image, str, str, bool, str, Style, bool, int, bool, bool, str) -> Tuple[Image.Image, Dict]
+           white_threshold=120, rtl=False, numbers=False, sfx="", pins=None, regions=None):
+    # type: (Image.Image, str, str, bool, str, Style, bool, int, bool, bool, str, Dict, List) -> Tuple[Image.Image, Dict]
     """Letter an image: arrange() decides where everything goes, draw() draws it.
 
     text: one line per bubble, in reading order (top to bottom, left to right). An
@@ -56,11 +57,13 @@ def letter(image, text="", caption="", spill=True, placement="auto", style=None,
     sfx: sound effects, one per line ("SLAP", "THUD", "BAM x5"). Each is drawn big and
     tilted in a calm, empty part of the art, clear of the bubbles, the caption and each
     other. "WORD x5" stacks the word five times in a column.
+    pins, regions: what was placed and drawn by hand, as for arrange().
 
     Text that is placed automatically also keeps off the characters when a person
     segmentation model is available (see people.py); info["characters"] tells.
     """
-    scene = arrange(image, text, caption, spill, placement, style, erase, white_threshold, rtl, numbers, sfx)
+    scene = arrange(image, text, caption, spill, placement, style, erase, white_threshold, rtl, numbers, sfx,
+                    pins, regions)
     return draw(image, scene), scene["info"]
 
 
@@ -235,7 +238,8 @@ def draw(image, scene):
     bubble_look = _fill_look(style)
     for item in spoken:
         ink = _bubble_ink(style, bubbles[item["bubble"]], palette(style, "bubble", accent))
-        paint = _fill_paint(style, ink, item["size"], _brightness(bubbles[item["bubble"]].color) > 128)
+        paint = _fill_paint(style, ink, item["size"], _brightness(bubbles[item["bubble"]].color) > 128,
+                            _own_second(style, "bubble", style.text_color2))
         out = paste_centered(out, render_block(_lines(item), item["size"], bubble_look, paint),
                              item["cx"], item["cy"])
     # The marks around a text keep off the same things the placement kept off.
@@ -469,7 +473,7 @@ def _draw_along(image, item, mask, style, accent):
         dark = item["fill"] == "dark"
         plain = (255, 255, 255) if dark else (0, 0, 0)
         ink = (pal["fill"] if dark else pal["ink"]) if pal else _own_color(style, "bubble", style.text_color, plain)
-        paint = _fill_paint(style, ink, size, not dark)
+        paint = _fill_paint(style, ink, size, not dark, _own_second(style, "bubble", style.text_color2))
         look = _along_look(style, "bubble", None)
     else:
         pal = palette(style, "sfx" if voice_name == "sfx" else "caption", accent)
@@ -537,8 +541,8 @@ def _draw_region(image, item, mask, style, accent):
     ink = (pal["fill"] if dark else pal["ink"]) if pal else _own_color(style, "bubble", style.text_color, plain)
     look = _region_look(style, True, None)
     look.rotation = item.get("rotation", look.rotation)
-    return paste_centered(image, render_block(_lines(item), size, look, _fill_paint(style, ink, size, not dark)),
-                          item["cx"], item["cy"])
+    paint = _fill_paint(style, ink, size, not dark, _own_second(style, "bubble", style.text_color2))
+    return paste_centered(image, render_block(_lines(item), size, look, paint), item["cx"], item["cy"])
 
 
 def _sfx_units(word):
@@ -674,10 +678,12 @@ def _fill_look(style, which="bubble"):
     return look
 
 
-def _fill_paint(style, ink, size, fill_light):
+def _fill_paint(style, ink, size, fill_light, fill2=None):
+    # type: (Style, Tuple, int, bool, Optional[Tuple]) -> Paint
     """The colors of text on a bubble fill: its ink and, when asked for, an outline.
 
     fill_light: is the fill the text sits on a light one?
+    fill2: the bottom color of a gradient from the ink, if the text has one.
 
     The outline color is taken as it is with any color preset (it is not one of the
     "custom" color fields, so no _own_color here). "auto" goes by the fill, not by the
@@ -688,9 +694,9 @@ def _fill_paint(style, ink, size, fill_light):
     """
     stroke_px = _outline_px(style.bubble_stroke_width, size)
     if not stroke_px:
-        return Paint(ink)
+        return Paint(ink, fill2=fill2)
     auto = (0, 0, 0) if fill_light else (255, 255, 255)
-    return Paint(ink, parse_color(style.bubble_stroke_color, auto), stroke_px)
+    return Paint(ink, parse_color(style.bubble_stroke_color, auto), stroke_px, fill2=fill2)
 
 
 def palette(style, which, accent):
@@ -706,6 +712,18 @@ def _own_color(style, which, value, default):
     if getattr(style, which + "_colors", "auto") != "custom":
         return default
     return parse_color(value, default)
+
+
+def _own_second(style, which, value):
+    # type: (Style, str, str) -> Optional[Tuple[int, int, int]]
+    """The bottom color of a gradient (text_color2 and the like), or None for a single color.
+
+    Like _own_color it counts only with the colors set to "custom"; "auto" or anything
+    that is not a color leaves the text one color, as it was before gradients of your own."""
+    if getattr(style, which + "_colors", "auto") != "custom":
+        return None
+    color = parse_color(value, NOT_A_COLOR)
+    return None if color == NOT_A_COLOR else color
 
 
 def accent_palette(rgb):
@@ -756,7 +774,8 @@ def _paint(style, which, pal, size, font=None):
         stroke = (0, 0, 0) if _brightness(fill) > 128 else (255, 255, 255)
         if which == "caption":
             stroke = _own_color(style, which, style.stroke_color, stroke)
-        return Paint(fill, stroke, stroke_px, shadow=shadow)
+        second = style.text_color2 if which == "caption" else style.sfx_color2
+        return Paint(fill, stroke, stroke_px, fill2=_own_second(style, which, second), shadow=shadow)
     # A colored fill needs body: on a thin font the outlines would be wider than the
     # letters and drown the color. Thicken the fill and keep the outlines modest.
     bold_px = 0
@@ -1309,7 +1328,8 @@ def _draw_balloon(image, item, style, pal, precious):
     marks = Paint(pal["fill"] if pal else (255, 255, 255), line if style.caption_bubble_theme != "dark" else body)
     shown = decorate(bubble, EXTRAS.get(style.caption_extras), size, marks, style.seed, precious, center)
     image = paste_centered(image, shown, center[0], center[1])
-    paint = _fill_paint(style, ink, size, style.caption_bubble_theme != "dark")
+    paint = _fill_paint(style, ink, size, style.caption_bubble_theme != "dark",
+                        _own_second(style, "caption", style.text_color2))
     return paste_centered(image, render_block(lines, size, look, paint), x + bx, y + by)
 
 
