@@ -253,8 +253,8 @@ The caption has a few more lists:
 | List | What it does |
 |---|---|
 | **Position** | `auto`, `top`, `bottom`, `center` or a corner. With `auto` the script tries a band at the top or bottom, then a block in a corner, then the same a little smaller, and takes the first that is clear of bubbles and characters. |
-| **Put in a bubble** | Draws a bubble for the caption: `oval`, `box`, `cloud`, `burst`, `thought` (a cloud whose tail is small circles), `wavy` (an outline that shakes), `jagged` (a shout of thin spikes), `dashed` (a whisper) or `drip` (drips hang from its underside, one of them let go) or `torn` (a box torn along its edges: with the `black` bubble color it is a black caption box). |
-| **Bubble color** | `light`: white with a dark outline. `dark`: black, with the outline and text in the chosen colors. `black`: black with no outline to be seen, light letters, as black caption boxes are drawn on a page. |
+| **Put in a bubble** | Draws a bubble for the caption: `oval`, `box`, `cloud`, `burst`, `thought` (a cloud whose tail is small circles), `wavy` (an outline that shakes), `jagged` (a shout of thin spikes), `dashed` (a whisper) or `drip` (drips hang from its underside, one of them let go) `torn` (a box torn along its edges: with the `black` bubble color it is a black caption box), `message` (a phone message: a very round box with a hook at its lower corner, on the side the tail points to) or `soft` (a blurred, half-clear patch with no outline, for a thought or an aside). |
+| **Bubble color** | `light`: white with a dark outline. `dark`: black, with the outline and text in the chosen colors. `black`: black with no outline to be seen, light letters, as black caption boxes are drawn on a page. `gray` and `blue`: the fills of a phone's messages (dark letters on gray, light on blue), no outline. |
 | **Tail** | Which way the tail points, or none. `custom` aims it at any angle with `Tail direction, °` (0 points right, 90 down). |
 | **Bubble glow** | In `Bubbles` › `More…` of the caption, with a bubble drawn: a glow of the outline's color round it, none to strong. With a dark bubble and a bright text color it is the look of a glowing, dripping bubble. |
 | **Bubble fill**, **Fill gradient to** | In `Bubbles` › `More…` of the caption, with a bubble drawn: a fill color of your own, and a second color it fades to (`Gradient angle, °` turns it). The text takes dark or light ink to suit the fill. |
@@ -264,6 +264,10 @@ The caption has a few more lists:
 **A page lettered the way manga pages are:** black torn boxes with light letters (`torn`, `black`), white bursts with the `scream` mood and hearts around them in a color of their own, and a plain oval for quiet speech. A word in `*stars*` is larger than the rest of its line.
 
 ![Black torn boxes, bursts and an oval](docs/images/balloon-styles.png)
+
+**Phone messages, a soft patch and tremor lines:** `message` with the `gray` or `blue` bubble color (a font such as `PT Sans` suits it), `soft` behind a thought, and the `Tremor` look of `Lines`.
+
+![Messages, a soft patch and tremor lines](docs/images/message-soft-tremor.png)
 
 **Drips.** `Drips` in `All text` makes drips run down from the underside of the letters, of every kind of text: none at 0, many and long at 1. They have the color and the outline of the letters, and they are the same every time (`seed` changes them). With the `drip` bubble and `Bubble glow`:
 
@@ -328,7 +332,7 @@ Click an area with the Arrow, or click its row, to pick it. The field with its t
 |---|---|
 | `Text` / `Effect` / `Mark` / `Censor` / `Tone` / `Lines` / `Window` / `Keep out` | What the area is for, from a list. `Text`: the text is fitted in, as large as the shape allows. `Effect`: the text is one sound effect, sized to the area and put in its middle. `Mark`: one mark stands in the area, as large as it. `Censor`: the art under the area is covered. `Tone`: a screen tone lies on it. `Lines`: speed or focus lines. `Window`: a framed area, for an inset or a cutaway. `Keep out`: nothing the script places lands there; use it to protect a face or a detail. |
 | `Dots` / `Lines` / `Cross` / `Fade`, `Dot size, %`, `Angle, °` | For `Tone`: dots in rows, hatching, cross-hatching, or dots that grow along the angle; how coarse it is, and which way it runs. |
-| `Focus` / `Speed`, `Density, %`, `Angle, °` | For `Lines`: rays that run in towards the middle of the area and leave it clear, or streaks along an angle. |
+| `Focus` / `Speed` / `Tremor`, `Density, %`, `Angle, °` | For `Lines`: rays that run in towards the middle of the area and leave it clear, streaks along an angle, or wavy broken lines that run beside a brush stroke (or a polygon's outline), as drawn along a body that shakes: paint a stroke along the contour. |
 | `Border` / `Double` / `Dark`, `Border width, %` | For `Window`: a thin border, two lines with white between, or the inside darkened with a light border. |
 | `Color` | For `Tone`, `Lines` and `Window`: the ink; `auto` is black. |
 | `Black` / `White` / `Mosaic` / `Blur`, `Strength, %` | For `Censor`: a flat bar, or a mosaic or a blur whose squares or reach grow with the strength. The cover lies on the art, under any lettering. |
@@ -468,7 +472,7 @@ Where the effects land is not a number to set: `Shuffle` in the section's header
 
 ## Fonts
 
-Twenty-eight fonts ship in `fonts/bundled/`, taken from [google/fonts](https://github.com/google/fonts). Their licenses (SIL Open Font License 1.1 or Apache 2.0) are in `fonts/bundled/licenses/`.
+Twenty-nine fonts ship in `fonts/bundled/`, taken from [google/fonts](https://github.com/google/fonts). Their licenses (SIL Open Font License 1.1 or Apache 2.0) are in `fonts/bundled/licenses/`.
 
 ![The bundled fonts](docs/fonts.png)
 
