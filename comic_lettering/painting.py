@@ -14,8 +14,8 @@ from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage as ndi
 
 TONE_LOOKS = ("dots", "hatch", "cross", "fade")
-LINES_LOOKS = ("focus", "speed", "tremor")
-FRAME_LOOKS = ("border", "double", "dark")
+LINES_LOOKS = ("focus", "speed", "tremor", "halo")
+FRAME_LOOKS = ("border", "double", "dark", "xray")
 
 TONE_CELL = 0.012      # of the shorter side: the pitch of a tone's dots or lines, with strength 1
 TONE_FLOOR = 3         # pixels: no tone is finer
@@ -37,6 +37,14 @@ TREMOR_SWING = 0.14    # of the brush width: how far a wavy line swings from its
 TREMOR_DASH = (1.5, 4.0)   # of a wave: the length of a stretch of line
 TREMOR_GAP = (0.5, 1.6)    # of a wave: the gap between two stretches
 TREMOR_WIDTH = 0.0035  # of the shorter side: how thick a wavy line is
+HALO_HEIGHT = 0.06     # of the shorter side: how far a halo's spikes reach out, with strength 1
+HALO_BASE = (0.4, 0.75)  # of a spike's height: the width of its base, the least and the most
+HALO_LEAN = 0.35       # of a spike's height: how far a spike's tip leans to one side, at most
+XRAY_TINT = (70, 175, 255)  # the color an x-ray window is tinted with, when none is given
+XRAY_DARK = (4, 12, 30)
+XRAY_LIGHT = (226, 245, 255)
+XRAY_ALPHA = 0.96
+XRAY_SPAN = 0.3       # the least range of brightness that is stretched to the full: a flat area stays in the middle
 FRAME_WIDTH = 0.008    # of the shorter side: the width of a frame's border, with strength 1
 FRAME_FLOOR = 2       # pixels
 WINDOW_FILL = (14, 14, 18)
@@ -177,3 +185,75 @@ def frame(mask, look, width, ink):
         body = _layer(WINDOW_FILL, mask.astype(np.float32) * WINDOW_ALPHA)
         return Image.alpha_composite(body, _layer(WHITE, border))
     return _layer(ink, border)
+
+
+def halo(shape, paths, strength, ink, seed, short_side):
+    # type: (Tuple[int, int], List[Tuple[List[Tuple[float, float]], float]], float, Tuple[int, int, int], int, int) -> Image.Image
+    """A ring of spikes standing out from the paths: a shock halo round a head. A closed path
+    (a drawn outline) gets spikes on its outside; a brush stroke gets them on both sides.
+    Not clipped to the area: the spikes stand outside the line."""
+    height, width = shape
+    rng = random.Random(seed)
+    canvas = Image.new("L", (width, height), 0)
+    pen = ImageDraw.Draw(canvas)
+    reach = max(3.0, HALO_HEIGHT * short_side * strength)
+    for points, wide in paths:
+        if len(points) < 2:
+            continue
+        steps = np.array(points, dtype=np.float64)
+        length = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(steps, axis=0).T))])
+        total = float(length[-1])
+        if total < 1.0:
+            continue
+        closed = bool(np.hypot(*(steps[0] - steps[-1])) < 1e-6)
+        area = 0.5 * float(np.sum(steps[:-1, 0] * steps[1:, 1] - steps[1:, 0] * steps[:-1, 1])) if closed else 0.0
+        sides = [1.0 if area >= 0 else -1.0] if closed else [-1.0, 1.0]
+        for side in sides:
+            position = rng.uniform(0.0, reach * 0.4)
+            while position < total:
+                base = reach * rng.uniform(*HALO_BASE)
+                tall = reach * rng.uniform(0.55, 1.0)
+                spots = []
+                for at in (position, position + base):
+                    at = min(at, total)
+                    x, y = float(np.interp(at, length, steps[:, 0])), float(np.interp(at, length, steps[:, 1]))
+                    ahead = min(total, at + 1.0)
+                    dx = float(np.interp(ahead, length, steps[:, 0])) - x
+                    dy = float(np.interp(ahead, length, steps[:, 1])) - y
+                    norm = max(math.hypot(dx, dy), 1e-6)
+                    spots.append((x, y, dx / norm, dy / norm))
+                (x0, y0, tx, ty), (x1, y1, _, _) = spots
+                nx, ny = side * ty, -side * tx  # outwards
+                off = (wide / 2.0) if not closed else 0.0
+                a = (x0 + nx * off, y0 + ny * off)
+                b = (x1 + nx * off, y1 + ny * off)
+                lean = rng.uniform(-1.0, 1.0) * HALO_LEAN * tall
+                tip = ((a[0] + b[0]) / 2.0 + nx * tall + tx * lean, (a[1] + b[1]) / 2.0 + ny * tall + ty * lean)
+                pen.polygon([a, tip, b], fill=255)
+                position += base * 0.92
+    soft = np.asarray(canvas.filter(ImageFilter.GaussianBlur(SOFTEN)), dtype=np.float32) / 255.0
+    return _layer(ink, soft)
+
+
+def xray(image, mask, width, tint):
+    # type: (Image.Image, np.ndarray, int, Tuple[int, int, int]) -> Image.Image
+    """A window that shows what is under it as an x-ray: the picture inside made a negative, its
+    contrast stretched and colored from a dark blue through `tint` to near white, with a light
+    border. A layer like the others, clear outside the window and its border."""
+    gray = np.asarray(image.convert("L"), dtype=np.float32) / 255.0
+    inside = gray[mask]
+    lo, hi = (float(v) for v in np.percentile(inside, [2, 98])) if inside.size else (0.0, 1.0)
+    if hi - lo < XRAY_SPAN:
+        lo = (lo + hi - XRAY_SPAN) / 2.0
+        hi = lo + XRAY_SPAN
+    negative = 1.0 - np.clip((gray - lo) / (hi - lo), 0.0, 1.0)
+    t = negative[..., None]
+    dark, mid, light = (np.array(c, dtype=np.float32) for c in (XRAY_DARK, tint, XRAY_LIGHT))
+    body = np.where(t < 0.5, dark + (mid - dark) * np.clip(t * 2.0, 0.0, 1.0), mid + (light - mid) * np.clip(t * 2.0 - 1.0, 0.0, 1.0))
+    layer = Image.fromarray(np.clip(body, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+    layer.putalpha(Image.fromarray((mask * XRAY_ALPHA * 255).astype(np.uint8), "L"))
+    signed = ndi.distance_transform_edt(~mask) - ndi.distance_transform_edt(mask)
+    border = (np.abs(signed) <= width / 2.0).astype(np.float32)
+    glow = np.clip(1.0 - np.maximum(signed, 0.0) / (width * 3.0), 0.0, 1.0) * (signed > 0) * 0.45
+    layer = Image.alpha_composite(_layer(tint, glow), layer)
+    return Image.alpha_composite(layer, _layer(XRAY_LIGHT, border))

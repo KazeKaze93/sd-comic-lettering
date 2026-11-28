@@ -358,24 +358,53 @@ REGION_KINDS = ("text", "sfx", "keepout", "censor", "mark", "tone", "lines", "fr
 PAINTED = ("censor", "tone", "lines", "frame")  # regions that are painted on the art, under the lettering
 TEXTLESS = ("keepout",) + PAINTED               # regions that carry no text
 INKED = ("mark", "tone", "lines", "frame")      # regions that may have a color of their own
-CENSOR_LOOKS = ("bar", "white", "mosaic", "blur")  # the first is the default
+CENSOR_LOOKS = ("bar", "white", "mosaic", "blur", "ghost")  # the first is the default
 LOOKS = {"censor": CENSOR_LOOKS, "tone": painting.TONE_LOOKS, "lines": painting.LINES_LOOKS, "frame": painting.FRAME_LOOKS}
 BAR_COLORS = {"bar": (0, 0, 0), "white": (255, 255, 255)}
 MOSAIC_BLOCK = 0.012  # of the image's shorter side: the side of a mosaic's square, with strength 1
 MOSAIC_FLOOR = 4      # pixels: no mosaic square is smaller
 BLUR_RADIUS = 0.02    # of the image's shorter side: how far a blur reaches, with strength 1
 BLUR_FLOOR = 2.0      # pixels
+GHOST_STEP = 0.02     # of the image's shorter side: how far each ghost copy is shifted, with strength 1
+GHOST_FLOOR = 3.0     # pixels
+GHOST_COPIES = 3      # copies behind the original
+GHOST_ALPHA = 0.55    # how strong the nearest copy is; each further one is weaker
+GHOST_BLUR = 0.003    # of the image's shorter side, per copy: how soft a copy is
 MARK_FLOOR = 8        # pixels: no mark is drawn smaller
 MARK_OUTLINE = 0.12   # of a mark's size: the width of its outline
 MARK_FILL = (255, 255, 255)  # a mark with no color of its own
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
-def _censor(image, mask, look, strength):
-    # type: (Image.Image, np.ndarray, str, float) -> Image.Image
-    """The image with the area of `mask` covered: a flat color, a mosaic of squares, or a blur.
-    strength scales the mosaic's squares and the blur's reach."""
+def _ghost(image, mask, strength, angle):
+    # type: (Image.Image, np.ndarray, float, float) -> Image.Image
+    """The area's picture repeated behind itself, shifted along `angle` (degrees, 0 to the right),
+    softer and weaker with each copy: the blur of something that moves fast. The area itself stays sharp."""
     side = min(image.size)
+    step = max(GHOST_FLOOR, GHOST_STEP * side * strength)
+    cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    edge = Image.fromarray(mask.astype(np.uint8) * 255, "L").filter(ImageFilter.GaussianBlur(1.0))
+    out = image.convert("RGB")
+    for number in range(GHOST_COPIES, 0, -1):
+        shift = (int(round(cos * step * number)), int(round(sin * step * number)))
+        moved = Image.new("RGB", image.size)
+        moved.paste(image.convert("RGB"), shift)
+        moved = moved.filter(ImageFilter.GaussianBlur(max(0.5, GHOST_BLUR * side * number)))
+        shade = Image.new("L", image.size, 0)
+        shade.paste(edge, shift)
+        shade = shade.point(lambda v, n=number: int(v * GHOST_ALPHA / n))
+        out = Image.composite(moved, out, shade)
+    return Image.composite(image.convert("RGB"), out, edge)
+
+
+def _censor(image, mask, look, strength, angle=0.0):
+    # type: (Image.Image, np.ndarray, str, float, float) -> Image.Image
+    """The image with the area of `mask` covered: a flat color, a mosaic of squares, or a blur
+    (or, as a ghost, repeated behind itself). strength scales the mosaic's squares, the blur's
+    reach and the ghost's step; angle turns the ghost."""
+    side = min(image.size)
+    if look == "ghost":
+        return _ghost(image, mask, strength, angle)
     if look in BAR_COLORS:
         covered = Image.new("RGB", image.size, BAR_COLORS[look])
     elif look == "mosaic":
@@ -406,7 +435,7 @@ def _lay_region(image, area, mask, seed):
     """One painted region laid on the image: a cover, a tone, lines or a frame."""
     kind, look, strength = area["kind"], area.get("look") or "", area.get("scale") or 1.0
     if kind == "censor":
-        return _censor(image, mask, look or CENSOR_LOOKS[0], strength)
+        return _censor(image, mask, look or CENSOR_LOOKS[0], strength, area.get("rotation") or 0.0)
     side = min(image.size)
     ink = parse_color(area.get("color"), painting.BLACK)
     angle = area.get("rotation") or 0.0
@@ -415,6 +444,11 @@ def _lay_region(image, area, mask, seed):
         layer = painting.tone(mask, look, cell, angle, ink)
     elif kind == "lines" and look == "tremor":
         layer = painting.tremor(mask.shape, _paths_of(area, side), strength, ink, seed, side)
+    elif kind == "lines" and look == "halo":
+        layer = painting.halo(mask.shape, _paths_of(area, side), strength, ink, seed, side)
+    elif kind == "frame" and look == "xray":
+        width = max(painting.FRAME_FLOOR, int(round(painting.FRAME_WIDTH * side * strength)))
+        layer = painting.xray(image, mask, width, parse_color(area.get("color"), painting.XRAY_TINT))
     elif kind == "lines":
         layer = painting.lines(mask, look, strength, angle, ink, seed, side)
     else:
@@ -1007,6 +1041,15 @@ def _bubble_ink(style, bubble, pal):
 
 
 def _paint(style, which, pal, size, font=None):
+    """Colors and outline widths for a caption or a sound effect, with a sound effect's glow."""
+    paint = _paint_plain(style, which, pal, size, font)
+    if which == "sfx" and style.sfx_glow > 0:
+        paint.glow = parse_color(style.sfx_glow_color, paint.glow or paint.fill)
+        paint.glow_power = style.sfx_glow
+    return paint
+
+
+def _paint_plain(style, which, pal, size, font=None):
     """Colors and outline widths for a caption or a sound effect."""
     stroke_px = int(round(size * max(0.0, style.stroke_width if which == "caption" else 0.14)))
     shadow = style.shadow if which == "caption" else 0.0

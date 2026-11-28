@@ -15,6 +15,7 @@ EMPHASIS_SCALE = 1.3
 
 # Characters drawn as shapes, because comic fonts do not have them.
 SYMBOLS = {
+    u"💓": "heart_hatch",
     u"\u2665": "heart", u"\u2764": "heart", u"\u2661": "heart_line",
     u"\U0001F495": "hearts", u"\U0001F494": "heart_broken",
     u"\u2605": "star", u"\u2606": "star_line",
@@ -40,7 +41,7 @@ WIDTH_CACHE = 65536  # measured words kept; a page of text at every size the fit
 EXTRAS = {"none": None, "hearts": "heart", "sparkles": "spark", "stars": "star",
           "notes": "note", "sweat": "drop", "anger": "anger", "motion lines": "motion",
           "splashes": "splash", "steam": "steam", "sleep": "zzz", "bolts": "bolt", "flames": "flame",
-          "flowers": "flower", "hollow hearts": "heart_line", "tremble lines": "tremble", "speed lines": "speed"}
+          "flowers": "flower", "hollow hearts": "heart_line", "hatched hearts": "heart_hatch", "tremble lines": "tremble", "speed lines": "speed"}
 
 # Mood presets: how unruly the letters and the lines are. "custom" uses the sliders.
 MOODS = {
@@ -119,7 +120,7 @@ class Style(object):
                  rough=0.0, bubble_stroke_width=0.0, bubble_stroke_color="auto",
                  text_color2="auto", sfx_color2="auto", gradient_angle=0.0, caption_bubble_color="auto",
                  caption_bubble_color2="auto", caption_tail_angle=45.0, drip=0.0, caption_bubble_glow=0.0,
-                 extras_color="auto"):
+                 extras_color="auto", sfx_glow=0.0, sfx_glow_color="auto"):
         self.font = font
         self.uppercase = uppercase
         self.text_color = text_color      # "auto" or "#RRGGBB"; used by the "custom" colors
@@ -170,6 +171,8 @@ class Style(object):
         self.caption_tail_angle = caption_tail_angle        # degrees, with caption_tail "custom": 0 points right, 90 down
         self.drip = drip                  # 0..1: drips run down from the letters, none to many and long; every kind of text
         self.caption_bubble_glow = caption_bubble_glow  # 0..1: a glow of the outline's color round the caption's bubble
+        self.sfx_glow = sfx_glow          # 0..1: a glow round the letters of a sound effect, none to strong
+        self.sfx_glow_color = sfx_glow_color  # "auto" (the letters' color) or "#RRGGBB"
         self.extras_color = extras_color  # "auto" (the text's color) or "#RRGGBB": the marks around a caption or an effect
 
 
@@ -177,7 +180,7 @@ class Paint(object):
     """Colors of one piece of lettering."""
 
     def __init__(self, fill, stroke=None, stroke_px=0, outer=None, outer_px=0, fill2=None,
-                 glow=None, shadow=0.0, bold_px=0, angle=0.0):
+                 glow=None, shadow=0.0, bold_px=0, angle=0.0, glow_power=None):
         self.angle = angle        # of the gradient from fill to fill2, degrees: 0 top to bottom
         self.bold_px = bold_px    # thickens the fill itself, for thin fonts
         self.fill = fill
@@ -187,6 +190,7 @@ class Paint(object):
         self.outer = outer        # second outline, outside the first
         self.outer_px = outer_px if outer is not None else 0
         self.glow = glow
+        self.glow_power = glow_power  # 0..1 for a glow asked for by the user; None for a palette's own
         self.shadow = shadow
 
 
@@ -473,6 +477,36 @@ def _line(points, wide):
     return shapes
 
 
+def _inside(x, y, polygon):
+    """Whether a point is inside a polygon (the even-odd rule)."""
+    inside = False
+    for (x0, y0), (x1, y1) in zip(polygon, polygon[1:] + polygon[:1]):
+        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+            inside = not inside
+    return inside
+
+
+def _hatched(outline, inner, gap, wide):
+    """An outline of `outline` minus `inner`, with diagonal lines across `inner`, kept inside it."""
+    shapes = outline + _cuts(inner)
+    box = inner[0]
+    for k in range(-12, 13):
+        run = []
+        for step in range(81):
+            t = step / 80.0
+            x, y = 0.5 + k * gap + (t - 0.5) * 0.9, 0.5 + (t - 0.5) * 0.9
+            if _inside(x, y, box):
+                run.append((x, y))
+            elif len(run) > 1:
+                shapes += _line([run[0], run[-1]], wide)
+                run = []
+            else:
+                run = []
+        if len(run) > 1:
+            shapes += _line([run[0], run[-1]], wide)
+    return shapes
+
+
 def _cuts(shapes):
     return [_cut(_points(shape)) for shape in shapes]
 
@@ -531,6 +565,7 @@ def _more_shapes():
         "speed": speed,
         "flash": [flash],
         "heart_line": heart + _cuts(_moved(heart, 0.64, 0.5, 0.5)),
+        "heart_hatch": _hatched(heart, _moved(heart, 0.7, 0.5, 0.5)[0:1], 0.1, 0.05),
         "hearts": _moved(heart, 0.68, 0.36, 0.62) + _moved(heart, 0.44, 0.76, 0.26, 14),
         "heart_broken": heart + _cuts(_line([(0.52, 0.1), (0.42, 0.3), (0.57, 0.46), (0.44, 0.64), (0.5, 0.92)], 0.07)),
         "star_line": _star(5, 0.2) + _cuts(_moved(_star(5, 0.2), 0.52, 0.5, 0.52)),
@@ -791,8 +826,11 @@ def render_block(lines, size, style, paint):
     layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     ink_mask = masks[-1]
     if paint.glow is not None:
-        halo = ink_mask.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(max(2.0, size * 0.16)))
-        halo = halo.point(lambda v: min(255, int(v * 1.6)))
+        power = paint.glow_power
+        halo = ink_mask.filter(ImageFilter.MaxFilter(3)).filter(
+            ImageFilter.GaussianBlur(max(2.0, size * 0.16 * (1.0 if power is None else 0.4 + 1.2 * power))))
+        boost = 1.6 if power is None else 1.2 + power
+        halo = halo.point(lambda v: min(255, int(v * boost)))
         layer = Image.alpha_composite(layer, _solid(paint.glow, halo))
     if paint.shadow > 0:
         offset = max(1, int(round(size * 0.07)))

@@ -118,6 +118,9 @@ class ComicLettering(object):
             "drip": num(0.0, 0.0, 1.0, 0.05),
             "caption_bubble_glow": num(0.0, 0.0, 1.0, 0.05),
             "extras_color": text(),
+            # A glow round the letters of a sound effect, and its color.
+            "sfx_glow": num(0.0, 0.0, 1.0, 0.05),
+            "sfx_glow_color": text(),
         }, "hidden": {"unique_id": "UNIQUE_ID"}}
 
     RETURN_TYPES = ("IMAGE",)
