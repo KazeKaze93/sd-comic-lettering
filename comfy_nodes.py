@@ -3,6 +3,7 @@ import numpy as np
 import torch
 from PIL import Image
 
+from .comic_lettering.core import PAINTED
 from .comic_lettering import (BUBBLE_SHAPES, BUBBLE_THEMES, EXTRAS, MOODS, PALETTES, PLACEMENTS,
                               TAILS, Style, arrange, draw, font_names, web)
 
@@ -107,6 +108,12 @@ class ComicLettering(object):
             # The bottom of a gradient from text_color / sfx_color, with the colors set to custom.
             "text_color2": text(),
             "sfx_color2": text(),
+            # The angle of every gradient, the fill of the caption's bubble (and its gradient) and the
+            # direction of a tail set to custom.
+            "gradient_angle": num(0.0, -180.0, 180.0, 5.0),
+            "caption_bubble_color": text(),
+            "caption_bubble_color2": text(),
+            "caption_tail_angle": num(45.0, 0.0, 360.0, 5.0),
         }, "hidden": {"unique_id": "UNIQUE_ID"}}
 
     RETURN_TYPES = ("IMAGE",)
@@ -123,7 +130,7 @@ class ComicLettering(object):
             first = (image[0][..., :3].cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
             web.LAST_CLEAN[tab].append(Image.fromarray(first))
         if (not bubbles.strip() and not caption.strip() and not sfx.strip() and not show_numbers
-                and not any(isinstance(region, dict) and (region.get("text") or region.get("kind") == "censor")
+                and not any(isinstance(region, dict) and (region.get("text") or region.get("kind") in PAINTED)
                             for region in regions)):
             return (image,)
         style = Style()

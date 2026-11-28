@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, PngImagePlugin
 
-from .core import PLACEMENTS, arrange, draw
+from .core import PLACEMENTS, arrange, draw, has_alpha, upright
 from .fonts import font_names, list_fonts
 from .render import BUBBLE_SHAPES, BUBBLE_THEMES, EXTRAS, MOODS, PALETTES, TAILS, Style, symbol_tile
 from .render import SYMBOLS as MARK_SHAPES
@@ -104,6 +104,9 @@ DEFAULTS = {
     "placement": "auto", "font": "", "spill": True, "uppercase": True, "erase": True,
     "bubble_size": 9.0, "bubble_min_size": 1.5, "free_size": 5.5, "text_color": "auto",
     "text_color2": "auto", "sfx_color2": "auto",  # bottom of a gradient from text_color / sfx_color; "auto": none
+    "gradient_angle": 0.0,                        # of every gradient, degrees: 0 top to bottom, 90 left to right
+    "caption_bubble_color": "auto", "caption_bubble_color2": "auto",  # the fill of the caption's bubble, and its gradient
+    "caption_tail_angle": 45.0,                   # the tail "custom": 0 points right, 90 down
     "stroke_color": "auto", "stroke_width": 0.12, "shadow": 0.5, "jitter": 0.3, "arc": 0.0,
     "bubble_stroke_color": "auto", "bubble_stroke_width": 0.0,  # 0: no outline, the look of before
     "rotation": 0.0, "soften": 0.4, "grain": 0.0, "opacity": 1.0, "margin": 0.08,
@@ -125,6 +128,7 @@ LIMITS = {
     "line_tilt": (0.0, 15.0), "line_shift": (0.0, 1.0), "line_spacing": (0.7, 1.6), "arc": (-1.0, 1.0),
     "rotation": (-45.0, 45.0), "opacity": (0.1, 1.0), "soften": (0.0, 3.0), "grain": (0.0, 1.0),
     "bubble_stroke_width": (0.0, 0.3), "white_threshold": (40, 255),
+    "gradient_angle": (-180.0, 180.0), "caption_tail_angle": (0.0, 360.0),
 }
 # Lists a saved value must belong to; anything else falls back to the default.
 CHOICES = {
@@ -277,8 +281,9 @@ def describe(info):
         info.get("bubbles_found", 0), info.get("bubbles_filled", 0),
         ", plus a caption" if info.get("free_text") else "",
         ", sound effects: %d" % info["sfx"] if info.get("sfx") else "")
-    if info.get("censored"):
-        message = message[:-1] + ", censored: %d." % info["censored"]
+    for key, label in (("censored", "censored"), ("decorated", "tones, lines and frames")):
+        if info.get(key):
+            message = message[:-1] + ", %s: %d." % (label, info[key])
     notes = list(info.get("warnings") or [])  # what the core could not do as asked, in its words
     if info.get("characters") is False:
         notes.append("Character detection is off (no ultralytics or no person_yolov8*-seg.pt"
@@ -299,7 +304,8 @@ def log_warnings(info):
 def new_session(image, name=""):
     """Keep an image to letter; returns the id the page refers to it by."""
     info = image.info.get("parameters") if isinstance(image.info, dict) else None
-    session = {"id": uuid.uuid4().hex, "image": image.convert("RGB"), "result": None, "name": name,
+    session = {"id": uuid.uuid4().hex, "image": image.convert("RGBA" if has_alpha(image) else "RGB"), "result": None,
+               "name": name,
                "parameters": info if isinstance(info, str) else None, "version": 0, "png": {},
                "rendering": threading.Lock()}  # one render of this image at a time, see render_session
     with _lock:
@@ -442,6 +448,9 @@ def answer_upload(data, name):
         image.load()
     except Exception:
         return 400, {"error": "not an image"}
+    info = image.info
+    image = upright(image)
+    image.info.update(info)  # the generation text of a PNG is kept, whatever the turn did to the info
     session = new_session(image, name)
     return 200, {"session": session["id"], "width": image.width, "height": image.height}
 

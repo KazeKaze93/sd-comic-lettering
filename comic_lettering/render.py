@@ -67,14 +67,20 @@ PALETTES = {
     "custom": "custom",
 }
 
-BUBBLE_SHAPES = ["none", "oval", "box", "cloud", "burst", "thought"]
+BUBBLE_SHAPES = ["none", "oval", "box", "cloud", "burst", "thought", "wavy", "jagged", "dashed"]
+JAGGED_SPIKES = 22  # of a jagged bubble
+WAVES = 16          # of a wavy bubble: bumps round the outline
+WAVE_DEPTH = 0.05   # how far a wavy bubble's outline swings in and out, of its radius
+WAVE_STEPS = 160    # points of a wavy bubble's outline
+DASHES = 28         # of a dashed bubble: dashes round the outline
+DASH_SHARE = 0.55   # of each turn that is a dash, not a gap
 # The tail of a thought bubble: small circles leading away from it. Each is
 # (distance from the bubble's edge, share of the tail's length; radius, share of the font size).
 THOUGHT_DOTS = ((0.2, 0.34), (0.6, 0.23), (0.95, 0.14))
 BUBBLE_THEMES = ["light", "dark"]
 TAILS = {"none": None, "down-left": (-0.6, 1.0), "down": (0.0, 1.0), "down-right": (0.6, 1.0),
          "left": (-1.0, 0.25), "right": (1.0, 0.25), "up-left": (-0.6, -1.0), "up": (0.0, -1.0),
-         "up-right": (0.6, -1.0)}
+         "up-right": (0.6, -1.0), "custom": None}  # "custom": the direction is Style.caption_tail_angle
 
 
 class Style(object):
@@ -91,7 +97,8 @@ class Style(object):
                  sfx_extras="none", caption_bubble="none", caption_bubble_theme="light",
                  caption_tail="none", size_jitter=0.0, line_tilt=0.0, line_shift=0.0,
                  rough=0.0, bubble_stroke_width=0.0, bubble_stroke_color="auto",
-                 text_color2="auto", sfx_color2="auto"):
+                 text_color2="auto", sfx_color2="auto", gradient_angle=0.0, caption_bubble_color="auto",
+                 caption_bubble_color2="auto", caption_tail_angle=45.0):
         self.font = font
         self.uppercase = uppercase
         self.text_color = text_color      # "auto" or "#RRGGBB"; used by the "custom" colors
@@ -136,13 +143,18 @@ class Style(object):
         self.bubble_stroke_color = bubble_stroke_color  # "auto" or "#RRGGBB"; with any colors, not only "custom"
         self.text_color2 = text_color2    # "auto" or "#RRGGBB": the bottom of a gradient from text_color; "custom" colors, bubbles and caption
         self.sfx_color2 = sfx_color2      # the same for sound effects, from sfx_color
+        self.gradient_angle = gradient_angle  # degrees, every gradient: 0 runs top to bottom, 90 left to right
+        self.caption_bubble_color = caption_bubble_color    # "auto" (the theme's) or "#RRGGBB": the fill of the caption's bubble
+        self.caption_bubble_color2 = caption_bubble_color2  # "auto" or "#RRGGBB": the bottom of a gradient from it
+        self.caption_tail_angle = caption_tail_angle        # degrees, with caption_tail "custom": 0 points right, 90 down
 
 
 class Paint(object):
     """Colors of one piece of lettering."""
 
     def __init__(self, fill, stroke=None, stroke_px=0, outer=None, outer_px=0, fill2=None,
-                 glow=None, shadow=0.0, bold_px=0):
+                 glow=None, shadow=0.0, bold_px=0, angle=0.0):
+        self.angle = angle        # of the gradient from fill to fill2, degrees: 0 top to bottom
         self.bold_px = bold_px    # thickens the fill itself, for thin fonts
         self.fill = fill
         self.fill2 = fill2        # bottom color of a vertical gradient
@@ -565,15 +577,26 @@ def _solid(color, mask):
     return layer
 
 
-def _gradient(top, bottom, mask):
-    """A vertical gradient across the inked rows of the mask."""
+def _gradient(top, bottom, mask, angle=0.0):
+    """A gradient across the inked part of the mask, from `top` to `bottom` along a direction:
+    angle 0 is down the rows, 90 is along them from left to right (degrees)."""
     bounds = mask.getbbox()
     if bounds is None:
         return _solid(top, mask)
-    rows = np.clip((np.arange(mask.height) - bounds[1]) / float(max(1, bounds[3] - bounds[1] - 1)), 0, 1)
-    colors = np.array(top, dtype=np.float32)[None, :] * (1 - rows[:, None]) \
-        + np.array(bottom, dtype=np.float32)[None, :] * rows[:, None]
-    array = np.repeat(colors[:, None, :], mask.width, axis=1).astype(np.uint8)
+    if angle % 360.0 == 0.0:
+        rows = np.clip((np.arange(mask.height) - bounds[1]) / float(max(1, bounds[3] - bounds[1] - 1)), 0, 1)
+        colors = np.array(top, dtype=np.float32)[None, :] * (1 - rows[:, None]) \
+            + np.array(bottom, dtype=np.float32)[None, :] * rows[:, None]
+        array = np.repeat(colors[:, None, :], mask.width, axis=1).astype(np.uint8)
+    else:
+        wide, high = max(1, bounds[2] - bounds[0] - 1), max(1, bounds[3] - bounds[1] - 1)
+        sin, cos = math.sin(math.radians(angle)), math.cos(math.radians(angle))
+        ys, xs = np.mgrid[0:mask.height, 0:mask.width]
+        # How far along the direction each pixel is, against the length of the inked box in it.
+        along = ((xs - (bounds[0] + wide / 2.0)) * sin + (ys - (bounds[1] + high / 2.0)) * cos) \
+            / max(1.0, abs(wide * sin) + abs(high * cos)) + 0.5
+        t = np.clip(along, 0, 1)[..., None].astype(np.float32)
+        array = (np.array(top, dtype=np.float32) * (1 - t) + np.array(bottom, dtype=np.float32) * t).astype(np.uint8)
     layer = Image.fromarray(array, "RGB").convert("RGBA")
     layer.putalpha(mask)
     return layer
@@ -721,7 +744,7 @@ def render_block(lines, size, style, paint):
     if len(masks) > 1:
         layer = Image.alpha_composite(layer, _solid(paint.stroke, masks[1]))
     if paint.fill2 is not None:
-        layer = Image.alpha_composite(layer, _gradient(paint.fill, paint.fill2, masks[0]))
+        layer = Image.alpha_composite(layer, _gradient(paint.fill, paint.fill2, masks[0], paint.angle))
     else:
         layer = Image.alpha_composite(layer, _solid(paint.fill, masks[0]))
     if style.rotation:
@@ -847,7 +870,7 @@ def _pad_tile(tile, grow):
     return padded
 
 
-def bubble_shape(kind, text_w, text_h, size, tail, seed):
+def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
     """A drawn speech bubble around a text block.
 
     Returns (fill mask, outline mask, (cx, cy)): the masks share a size and (cx, cy) is
@@ -894,9 +917,23 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed):
             reach = (1.3 + rng.uniform(-0.06, 0.1)) if index % 2 == 0 else 1.0
             points.append((cx + a * reach * math.cos(angle), cy + b * reach * math.sin(angle)))
         draw.polygon(up(points), fill=255)
+    elif kind == "jagged":  # a shout drawn fast: many thin spikes of uneven length
+        points = []
+        for index in range(JAGGED_SPIKES * 2):
+            angle = math.pi * index / JAGGED_SPIKES
+            reach = (1.12 + rng.uniform(0.0, 0.3)) if index % 2 == 0 else (0.94 + rng.uniform(-0.04, 0.04))
+            points.append((cx + a * reach * math.cos(angle), cy + b * reach * math.sin(angle)))
+        draw.polygon(up(points), fill=255)
+    elif kind == "wavy":  # an outline that shakes: fear, a trembling voice
+        points = [(cx + a * (1 + WAVE_DEPTH * math.sin(WAVES * t)) * math.cos(t),
+                   cy + b * (1 + WAVE_DEPTH * math.sin(WAVES * t)) * math.sin(t))
+                  for t in [2 * math.pi * step / WAVE_STEPS for step in range(WAVE_STEPS)]]
+        draw.polygon(up(points), fill=255)
     else:
         draw.ellipse(up([(cx - a, cy - b), (cx + a, cy + b)]), fill=255)
     direction = TAILS.get(tail)
+    if tail == "custom":
+        direction = (math.cos(math.radians(tail_angle)), math.sin(math.radians(tail_angle)))
     if direction is not None:
         length = math.hypot(*direction)
         dx, dy = direction[0] / length, direction[1] / length
@@ -914,6 +951,17 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed):
                              (edge[0] + dx * tail_len, edge[1] + dy * tail_len)]), fill=255)
     fill_mask = big.resize((width, height), Image.LANCZOS)
     outline = fill_mask.filter(ImageFilter.MaxFilter(2 * min(thick, 15) + 1))
+    if kind == "dashed":  # a whisper: the outline in dashes
+        wedges = Image.new("L", outline.size, 0)
+        pen = ImageDraw.Draw(wedges)
+        reach = 2 * max(width, height)
+        for dash in range(DASHES):
+            start = 2 * math.pi * dash / DASHES
+            stop = start + 2 * math.pi / DASHES * DASH_SHARE
+            pen.polygon([(cx, cy), (cx + reach * math.cos(start), cy + reach * math.sin(start)),
+                         (cx + reach * math.cos(stop), cy + reach * math.sin(stop))], fill=255)
+        ring = ImageChops.multiply(ImageChops.subtract(outline, fill_mask), wedges)
+        outline = ImageChops.lighter(ring, fill_mask)
     return fill_mask, outline, (cx, cy)
 
 

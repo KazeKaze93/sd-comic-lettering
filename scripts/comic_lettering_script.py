@@ -29,7 +29,8 @@ def save_like_host(image, parameters, tab):
     from modules import images
 
     opts = shared.opts
-    folder = getattr(opts, "outdir_samples", "") or getattr(opts, "outdir_%s_samples" % tab, "")         or os.path.join("outputs", "%s-images" % tab)
+    folder = (getattr(opts, "outdir_samples", "") or getattr(opts, "outdir_%s_samples" % tab, "")
+              or os.path.join("outputs", "%s-images" % tab))
     saved = images.save_image(image, folder, "", info=parameters, extension=getattr(opts, "samples_format", "png"),
                               suffix="-lettered")
     path = saved[0] if isinstance(saved, (tuple, list)) else saved

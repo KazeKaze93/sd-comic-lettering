@@ -7,9 +7,11 @@ from typing import Any, List, Tuple
 from PIL import Image
 
 from . import PLACEMENTS, Style, font_names, letter
+from .core import upright
 from .web import CHOICES, LIMITS, log_warnings, read_layout
 
 TRUE_WORDS = ("1", "true", "yes", "on")
+NO_ALPHA_FORMATS = (".jpg", ".jpeg")
 FONT_OPTIONS = ("font", "sfx_font", "caption_font")  # names of fonts; caption_font may also be empty
 
 
@@ -103,11 +105,13 @@ def main():
             pins, regions = read_layout_file(args.layout)
         except (IOError, OSError, ValueError) as problem:
             parser.error("--layout: %s" % problem)
-    image, info = letter(Image.open(args.src), args.text.replace("\\n", "\n"),
+    image, info = letter(upright(Image.open(args.src)), args.text.replace("\\n", "\n"),
                          caption=args.caption.replace("\\n", "\n"), spill=not args.no_spill,
                          placement=args.placement, style=style, erase=not args.no_erase,
                          white_threshold=args.white_threshold, numbers=args.numbers,
                          sfx=args.sfx.replace("\\n", "\n"), pins=pins, regions=regions)
+    if image.mode == "RGBA" and args.dst.lower().endswith(NO_ALPHA_FORMATS):
+        image = image.convert("RGB")  # a JPEG has no transparency to keep
     image.save(args.dst)
     print(info)
     log_warnings(info)

@@ -7,14 +7,15 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 from scipy import ndimage as ndi
 
+from . import painting
 from .detect import Bubble, detect_bubbles, edge_energy, erase_letters, luminance
 from .fonts import DEFAULT_FONT, list_fonts, missing_glyphs
 from .people import person_mask
 from .render import (EXTRAS, MOODS, PALETTES, SYMBOLS, Paint, Style, _solid, block_size, bubble_shape,
-                     decorate, get_fonts, layout, layout_shaped, line_heights, mark_tile, parse_color,
+                     _gradient, decorate, get_fonts, layout, layout_shaped, line_heights, mark_tile, parse_color,
                      parse_text, paste_centered, render_block, shape_score, stem_ratio, text_width)
 
 PLACEMENTS = ["auto", "top", "bottom", "center", "top-left", "top-right", "bottom-left",
@@ -40,6 +41,19 @@ FONT_REPLACED = u"The font \"%s\" has no letters for %s, so \"%s\" was used for 
 FONT_BOXES = u"The font \"%s\" has no letters for %s in the %s: they are drawn as empty boxes."
 BREAKS_DROPPED = (u"Bubble %d: the line breaks typed with \"|\" do not fit, "
                   u"so its text was wrapped automatically.")
+
+
+def upright(image):
+    # type: (Image.Image) -> Image.Image
+    """The image turned the way its EXIF orientation says, as a browser shows it: a photo
+    from a phone is stored sideways, and lettering placed on the stored pixels would be too."""
+    return ImageOps.exif_transpose(image)
+
+
+def has_alpha(image):
+    # type: (Image.Image) -> bool
+    """Does the image have transparency to keep?"""
+    return "A" in image.getbands() or "transparency" in image.info
 
 
 def letter(image, text="", caption="", spill=True, placement="auto", style=None, erase=True,
@@ -117,6 +131,7 @@ def arrange(image, text="", caption="", spill=True, placement="auto", style=None
     was asked for and could not be done (line breaks typed by hand that did not fit).
     """
     style = style or Style()
+    placement = placement if placement in PLACEMENTS else "auto"  # a name that is none of them is "auto"
     info = {"bubbles_found": 0, "bubbles_filled": 0, "free_text": False, "font_sizes": [], "warnings": []}
     items = []
     scene = {"version": 1, "size": [image.width, image.height], "style": dict(vars(style)),
@@ -129,7 +144,7 @@ def arrange(image, text="", caption="", spill=True, placement="auto", style=None
         lines.pop()
     caption = (caption or "").replace("\r", "").strip()
     effects = [line.strip() for line in (sfx or "").replace("\r", "").split("\n") if line.strip()]
-    if not lines and not caption and not numbers and not effects and not any(area["text"] or area["kind"] == "censor"
+    if not lines and not caption and not numbers and not effects and not any(area["text"] or area["kind"] in PAINTED
                                                                                for area in areas):
         scene["empty"] = True  # nothing asked for: draw() hands the image back untouched
         return scene
@@ -182,8 +197,9 @@ def arrange(image, text="", caption="", spill=True, placement="auto", style=None
     masks = _region_masks(areas, rgb.shape[1], rgb.shape[0], static, precious)
     held = []  # sound effects that belong to a region: (text, pin)
     for number, (area, mask) in enumerate(zip(areas, masks)):
-        if area["kind"] == "censor" and mask.any():
-            info["censored"] = info.get("censored", 0) + 1
+        if area["kind"] in PAINTED and mask.any():
+            tally = "censored" if area["kind"] == "censor" else "decorated"
+            info[tally] = info.get(tally, 0) + 1
         if numbers or not area["text"] or not mask.any():
             continue
         line = _stroke_line(area) if area.get("follow") else None
@@ -294,7 +310,7 @@ def draw(image, scene):
         for item in spoken:
             erase_letters(rgb, bubbles[item["bubble"]])
     areas = scene.get("regions") or []
-    out = _censor_areas(Image.fromarray(rgb), areas)  # under the lettering
+    out = _paint_areas(Image.fromarray(rgb), areas, style.seed)  # under the lettering
     bubble_look = _fill_look(style)
     for item in spoken:
         ink = _bubble_ink(style, bubbles[item["bubble"]], palette(style, "bubble", accent))
@@ -324,13 +340,19 @@ def draw(image, scene):
         elif item["kind"] == "sfx":
             out = _draw_sfx(out, item, static, taken, style, palette(style, "sfx", accent), width, height)
             _reserve(taken, item["room"])
-    return out.convert("RGB")
+    result = out.convert("RGB")
+    if has_alpha(image):
+        result.putalpha(image.convert("RGBA").getchannel("A"))  # what was transparent stays so
+    return result
 
 
 REGION_SFX = 1000  # the sound effects of regions are numbered from here
-REGION_KINDS = ("text", "sfx", "keepout", "censor", "mark")
-TEXTLESS = ("keepout", "censor")  # regions that carry no text
+REGION_KINDS = ("text", "sfx", "keepout", "censor", "mark", "tone", "lines", "frame")
+PAINTED = ("censor", "tone", "lines", "frame")  # regions that are painted on the art, under the lettering
+TEXTLESS = ("keepout",) + PAINTED               # regions that carry no text
+INKED = ("mark", "tone", "lines", "frame")      # regions that may have a color of their own
 CENSOR_LOOKS = ("bar", "white", "mosaic", "blur")  # the first is the default
+LOOKS = {"censor": CENSOR_LOOKS, "tone": painting.TONE_LOOKS, "lines": painting.LINES_LOOKS, "frame": painting.FRAME_LOOKS}
 BAR_COLORS = {"bar": (0, 0, 0), "white": (255, 255, 255)}
 MOSAIC_BLOCK = 0.012  # of the image's shorter side: the side of a mosaic's square, with strength 1
 MOSAIC_FLOOR = 4      # pixels: no mosaic square is smaller
@@ -358,16 +380,36 @@ def _censor(image, mask, look, strength):
     return Image.composite(covered, image, Image.fromarray(mask.astype(np.uint8) * 255, "L"))
 
 
-def _censor_areas(image, areas):
-    # type: (Image.Image, List[Dict]) -> Image.Image
-    """The image with every censor region covered; the image itself when there are none."""
-    shown = [area for area in areas if area["kind"] == "censor"]
+def _lay_region(image, area, mask, seed):
+    # type: (Image.Image, Dict, np.ndarray, int) -> Image.Image
+    """One painted region laid on the image: a cover, a tone, lines or a frame."""
+    kind, look, strength = area["kind"], area.get("look") or "", area.get("scale") or 1.0
+    if kind == "censor":
+        return _censor(image, mask, look or CENSOR_LOOKS[0], strength)
+    side = min(image.size)
+    ink = parse_color(area.get("color"), painting.BLACK)
+    angle = area.get("rotation") or 0.0
+    if kind == "tone":
+        cell = max(painting.TONE_FLOOR, int(round(painting.TONE_CELL * side * strength)))
+        layer = painting.tone(mask, look, cell, angle, ink)
+    elif kind == "lines":
+        layer = painting.lines(mask, look, strength, angle, ink, seed, side)
+    else:
+        layer = painting.frame(mask, look, max(painting.FRAME_FLOOR, int(round(painting.FRAME_WIDTH * side * strength))), ink)
+    return Image.alpha_composite(image.convert("RGBA"), layer).convert("RGB")
+
+
+def _paint_areas(image, areas, seed):
+    # type: (Image.Image, List[Dict], int) -> Image.Image
+    """The image with every painted region (censor, tone, lines, frame) laid on it, in the order
+    they were drawn; the image itself when there are none."""
+    shown = [area for area in areas if area["kind"] in PAINTED]
     if not shown:
         return image
     out = image.convert("RGB")
-    for area, mask in zip(shown, _region_masks(shown, out.width, out.height)):
+    for number, (area, mask) in enumerate(zip(shown, _region_masks(shown, out.width, out.height))):
         if mask.any():
-            out = _censor(out, mask, area.get("look") or CENSOR_LOOKS[0], area.get("scale") or 1.0)
+            out = _lay_region(out, area, mask, seed + number)
     return out
 
 
@@ -395,6 +437,15 @@ def _draw_mark(image, item):
     if item.get("rotation"):
         tile = tile.rotate(item["rotation"], resample=Image.BICUBIC, expand=True)
     return paste_centered(image, tile, item["cx"], item["cy"])
+
+
+def _look_of(kind, look):
+    # type: (str, object) -> str
+    """The look of a region of this kind: the one asked for if the kind has it, else the kind's first; "" for a kind with none."""
+    looks = LOOKS.get(kind)
+    if not looks:
+        return ""
+    return look if look in looks else looks[0]
 
 
 def _first_mark(text):
@@ -447,9 +498,8 @@ def _regions(regions):
                       "rotation": number_of("rotation", -180.0, 180.0, None), "scale": number_of("scale", 0.2, 4.0, 1.0),
                       "follow": kind in ("text", "sfx") and region.get("follow") is True,
                       "flip": region.get("flip") is True,
-                      "look": region.get("look") if kind == "censor" and region.get("look") in CENSOR_LOOKS else
-                      (CENSOR_LOOKS[0] if kind == "censor" else ""),
-                      "color": region.get("color") if kind == "mark" and HEX_COLOR.match(str(region.get("color"))) else ""})
+                      "look": _look_of(kind, region.get("look")),
+                      "color": region.get("color") if kind in INKED and HEX_COLOR.match(str(region.get("color"))) else ""})
         if len(clean) >= 40:
             break
     return clean
@@ -839,9 +889,9 @@ def _fill_paint(style, ink, size, fill_light, fill2=None):
     """
     stroke_px = _outline_px(style.bubble_stroke_width, size)
     if not stroke_px:
-        return Paint(ink, fill2=fill2)
+        return Paint(ink, fill2=fill2, angle=style.gradient_angle)
     auto = (0, 0, 0) if fill_light else (255, 255, 255)
-    return Paint(ink, parse_color(style.bubble_stroke_color, auto), stroke_px, fill2=fill2)
+    return Paint(ink, parse_color(style.bubble_stroke_color, auto), stroke_px, fill2=fill2, angle=style.gradient_angle)
 
 
 def palette(style, which, accent):
@@ -867,6 +917,12 @@ def _own_second(style, which, value):
     that is not a color leaves the text one color, as it was before gradients of your own."""
     if getattr(style, which + "_colors", "auto") != "custom":
         return None
+    return _optional_color(value)
+
+
+def _optional_color(value):
+    # type: (str) -> Optional[Tuple[int, int, int]]
+    """A color field that may be left to the script: its color, or None for "auto" and anything that is no color."""
     color = parse_color(value, NOT_A_COLOR)
     return None if color == NOT_A_COLOR else color
 
@@ -920,7 +976,8 @@ def _paint(style, which, pal, size, font=None):
         if which == "caption":
             stroke = _own_color(style, which, style.stroke_color, stroke)
         second = style.text_color2 if which == "caption" else style.sfx_color2
-        return Paint(fill, stroke, stroke_px, fill2=_own_second(style, which, second), shadow=shadow)
+        return Paint(fill, stroke, stroke_px, fill2=_own_second(style, which, second), shadow=shadow,
+                     angle=style.gradient_angle)
     # A colored fill needs body: on a thin font the outlines would be wider than the
     # letters and drown the color. Thicken the fill and keep the outlines modest.
     bold_px = 0
@@ -931,7 +988,7 @@ def _paint(style, which, pal, size, font=None):
     outer = pal.get("outer")
     outer_px = max(2, int(round(size * (0.05 if thin > 0 else 0.07)))) if outer else 0
     return Paint(pal["fill"], pal.get("stroke"), stroke_px, outer, outer_px, pal.get("fill2"),
-                 pal.get("glow"), shadow, bold_px)
+                 pal.get("glow"), shadow, bold_px, style.gradient_angle)
 
 
 # ---------------------------------------------------------------- bubbles
@@ -1412,7 +1469,7 @@ def _balloon_shape(lines, size, look, style):
     block_w, block_h = block_size(lines, size, look)
     block_w += 2 * _outline_room(look, size)  # the bubble is drawn around the letters with their outline
     fill_mask, outline, (bx, by) = bubble_shape(style.caption_bubble, block_w, block_h, size,
-                                                style.caption_tail, style.seed)
+                                                style.caption_tail, style.seed, style.caption_tail_angle)
     # The bubble is placed by what is drawn, tail and spikes included.
     bounds = outline.getbbox()
     if bounds:
@@ -1481,21 +1538,26 @@ def _draw_balloon(image, item, style, pal, precious):
     look = _fill_look(style, "caption")
     lines, size, x, y = _lines(item), item["size"], item["x"], item["y"]
     fill_mask, outline, bx, by = _balloon_shape(lines, size, look, style)
-    if style.caption_bubble_theme == "dark":
-        body = (14, 14, 18)
+    dark = style.caption_bubble_theme == "dark"
+    own_fill = _optional_color(style.caption_bubble_color)   # a fill of your own: the theme only picks the rest
+    fill_to = _optional_color(style.caption_bubble_color2)
+    body = own_fill or ((14, 14, 18) if dark else (250, 250, 250))
+    light = _brightness(body) > 128 if own_fill else not dark  # is the text on a light fill?
+    if dark:
         line = pal["fill"] if pal else _own_color(style, "caption", style.text_color, (255, 255, 255))
-        ink = line
+        ink = pal["ink"] if pal and light else (0, 0, 0) if light else line
     else:
-        body = (250, 250, 250)
         line = (15, 15, 15)
         ink = pal["ink"] if pal else _own_color(style, "caption", style.text_color, (0, 0, 0))
-    bubble = Image.alpha_composite(_solid(line, outline), _solid(body, fill_mask))
+        if own_fill and not light and not pal:
+            ink = _own_color(style, "caption", style.text_color, (255, 255, 255))
+    fill_layer = _gradient(body, fill_to, fill_mask, style.gradient_angle) if fill_to else _solid(body, fill_mask)
+    bubble = Image.alpha_composite(_solid(line, outline), fill_layer)
     center = (x + bubble.width / 2.0, y + bubble.height / 2.0)
-    marks = Paint(pal["fill"] if pal else (255, 255, 255), line if style.caption_bubble_theme != "dark" else body)
+    marks = Paint(pal["fill"] if pal else (255, 255, 255), line if not dark else body)
     shown = decorate(bubble, EXTRAS.get(style.caption_extras), size, marks, style.seed, precious, center)
     image = paste_centered(image, shown, center[0], center[1])
-    paint = _fill_paint(style, ink, size, style.caption_bubble_theme != "dark",
-                        _own_second(style, "caption", style.text_color2))
+    paint = _fill_paint(style, ink, size, light, _own_second(style, "caption", style.text_color2))
     return paste_centered(image, render_block(lines, size, look, paint), x + bx, y + by)
 
 
