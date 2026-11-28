@@ -63,7 +63,32 @@ export function bubbleShapes(template: BubbleTemplate): Shape[] {
   const ry = Math.max(4, (y1 - y0) / 2)
   const point = (x: number, y: number): [number, number] => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]
   let body: [number, number][]
-  if (template.shape === 'box') {
+  if (template.shape === 'torn') {
+    // A box torn along its edges: every other point pushed out by a spike of uneven length, the same every time.
+    body = []
+    const size = Math.min(rx, ry)
+    const corners: [number, number][] = [
+      [x0, y0],
+      [x1, y0],
+      [x1, y1],
+      [x0, y1],
+    ]
+    let counter = 0
+    for (let side = 0; side < 4; side += 1) {
+      const [ax, ay] = corners[side]
+      const [bx, by] = corners[(side + 1) % 4]
+      const length = Math.hypot(bx - ax, by - ay)
+      const nx = (by - ay) / length
+      const ny = -(bx - ax) / length
+      const count = Math.max(2, Math.round(length / (0.22 * size + 6)))
+      for (let index = 0; index < count; index += 1) {
+        const push = index % 2 === 0 ? size * (0.03 + 0.14 * noise(counter)) : -size * 0.03 * noise(counter + 50)
+        counter += 1
+        const t = index / count
+        body.push(point(ax + (bx - ax) * t + nx * push, ay + (by - ay) * t + ny * push))
+      }
+    }
+  } else if (template.shape === 'box') {
     // A box with rounded corners.
     const r = 0.22 * Math.min(rx, ry)
     body = []
@@ -209,5 +234,5 @@ export function placeHandles(args: {
   return { knob, corner }
 }
 
-export const BUBBLE_SHAPES: BubbleShape[] = ['oval', 'box', 'cloud', 'burst', 'thought', 'wavy', 'jagged', 'drip']
+export const BUBBLE_SHAPES: BubbleShape[] = ['oval', 'box', 'torn', 'cloud', 'burst', 'thought', 'wavy', 'jagged', 'drip']
 export const BUBBLE_TAILS: BubbleTail[] = ['none', 'down-left', 'down', 'down-right', 'left', 'right', 'up-left', 'up', 'up-right']

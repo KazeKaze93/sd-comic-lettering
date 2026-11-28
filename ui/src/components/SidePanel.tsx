@@ -90,6 +90,7 @@ const FILLS: { value: Region['fill']; label: string }[] = [
   { value: 'none', label: 'On the art' },
   { value: 'light', label: 'Light bubble' },
   { value: 'dark', label: 'Dark bubble' },
+  { value: 'black', label: 'Black' },
 ]
 
 const kindLabel = (kind: RegionKind) => KINDS.find((entry) => entry.value === kind)?.label ?? kind
@@ -155,7 +156,7 @@ function AreasPanel() {
           <ShapeSelect value={stamp.shape} onChange={(shape) => setStamp({ shape })} />
           <div className="grid grid-cols-2 gap-2">
             <Select label="Tail" value={stamp.tail} options={BUBBLE_TAILS} onChange={(tail) => setStamp({ tail: tail as BubbleTail })} />
-            <Select label="Bubble color" value={stamp.fill} options={['light', 'dark']} onChange={(fill) => setStamp({ fill: fill as 'light' | 'dark' })} />
+            <Select label="Bubble color" value={stamp.fill} options={['light', 'dark', 'black']} onChange={(fill) => setStamp({ fill: fill as 'light' | 'dark' | 'black' })} />
           </div>
         </>
       )}
@@ -619,6 +620,7 @@ export function SidePanel() {
       >
         <Check name="uppercase" label="Capital letters" />
         <Sliders specs={ALL_TEXT} />
+        <Color name="extras_color" label="Marks color" hint="The color of the marks around a caption or an effect. auto: the text's own" />
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_48px] items-center gap-2">
           <span className="truncate text-xs text-cl-text" title="One number picks the wobble pattern, the marks around and the drawn caption bubble">
             Pattern
