@@ -15,7 +15,7 @@ from .detect import Bubble, detect_bubbles, edge_energy, erase_letters, luminanc
 from .fonts import DEFAULT_FONT, list_fonts, missing_glyphs
 from .people import person_mask
 from .render import (EXTRAS, MOODS, PALETTES, SYMBOLS, Paint, Style, _solid, block_size, bubble_shape,
-                     _gradient, decorate, get_fonts, layout, layout_shaped, line_heights, mark_tile, parse_color,
+                     GLOW_REACH, _gradient, decorate, get_fonts, glow_around, layout, layout_shaped, line_heights, mark_tile, parse_color,
                      parse_text, paste_centered, render_block, shape_score, stem_ratio, text_width)
 
 PLACEMENTS = ["auto", "top", "bottom", "center", "top-left", "top-right", "bottom-left",
@@ -1553,7 +1553,10 @@ def _draw_balloon(image, item, style, pal, precious):
             ink = _own_color(style, "caption", style.text_color, (255, 255, 255))
     fill_layer = _gradient(body, fill_to, fill_mask, style.gradient_angle) if fill_to else _solid(body, fill_mask)
     bubble = Image.alpha_composite(_solid(line, outline), fill_layer)
-    center = (x + bubble.width / 2.0, y + bubble.height / 2.0)
+    center = (x + bubble.width / 2.0, y + bubble.height / 2.0)  # the glow below is the same on every side: the middle stays
+    if style.caption_bubble_glow > 0:
+        glow = pal["fill"] if pal else _own_color(style, "caption", style.text_color, (255, 255, 255) if dark else line)
+        bubble = glow_around(bubble, outline, glow, GLOW_REACH * size * style.caption_bubble_glow)
     marks = Paint(pal["fill"] if pal else (255, 255, 255), line if not dark else body)
     shown = decorate(bubble, EXTRAS.get(style.caption_extras), size, marks, style.seed, precious, center)
     image = paste_centered(image, shown, center[0], center[1])

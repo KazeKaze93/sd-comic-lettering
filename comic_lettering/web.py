@@ -107,6 +107,7 @@ DEFAULTS = {
     "gradient_angle": 0.0,                        # of every gradient, degrees: 0 top to bottom, 90 left to right
     "caption_bubble_color": "auto", "caption_bubble_color2": "auto",  # the fill of the caption's bubble, and its gradient
     "caption_tail_angle": 45.0,                   # the tail "custom": 0 points right, 90 down
+    "drip": 0.0, "caption_bubble_glow": 0.0,      # drips from the letters; a glow round the caption's bubble
     "stroke_color": "auto", "stroke_width": 0.12, "shadow": 0.5, "jitter": 0.3, "arc": 0.0,
     "bubble_stroke_color": "auto", "bubble_stroke_width": 0.0,  # 0: no outline, the look of before
     "rotation": 0.0, "soften": 0.4, "grain": 0.0, "opacity": 1.0, "margin": 0.08,
@@ -128,7 +129,7 @@ LIMITS = {
     "line_tilt": (0.0, 15.0), "line_shift": (0.0, 1.0), "line_spacing": (0.7, 1.6), "arc": (-1.0, 1.0),
     "rotation": (-45.0, 45.0), "opacity": (0.1, 1.0), "soften": (0.0, 3.0), "grain": (0.0, 1.0),
     "bubble_stroke_width": (0.0, 0.3), "white_threshold": (40, 255),
-    "gradient_angle": (-180.0, 180.0), "caption_tail_angle": (0.0, 360.0),
+    "gradient_angle": (-180.0, 180.0), "caption_tail_angle": (0.0, 360.0), "drip": (0.0, 1.0), "caption_bubble_glow": (0.0, 1.0),
 }
 # Lists a saved value must belong to; anything else falls back to the default.
 CHOICES = {

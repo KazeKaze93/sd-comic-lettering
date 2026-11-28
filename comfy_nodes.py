@@ -114,6 +114,9 @@ class ComicLettering(object):
             "caption_bubble_color": text(),
             "caption_bubble_color2": text(),
             "caption_tail_angle": num(45.0, 0.0, 360.0, 5.0),
+            # Drips from the letters, and a glow round the caption's bubble.
+            "drip": num(0.0, 0.0, 1.0, 0.05),
+            "caption_bubble_glow": num(0.0, 0.0, 1.0, 0.05),
         }, "hidden": {"unique_id": "UNIQUE_ID"}}
 
     RETURN_TYPES = ("IMAGE",)

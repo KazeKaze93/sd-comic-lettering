@@ -67,7 +67,14 @@ PALETTES = {
     "custom": "custom",
 }
 
-BUBBLE_SHAPES = ["none", "oval", "box", "cloud", "burst", "thought", "wavy", "jagged", "dashed"]
+BUBBLE_SHAPES = ["none", "oval", "box", "cloud", "burst", "thought", "wavy", "jagged", "dashed", "drip"]
+DRIP_GAP = 0.2         # of the font size: the least room between two drips
+DRIP_CHANCE = 0.1      # per candidate pixel of a letter's underside, times (0.3 + amount)
+DRIP_LENGTH = (0.2, 0.8)   # of the font size, times (0.4 + amount)
+DRIP_WIDTH = (0.1, 0.17)   # of the font size: how thick a drip's neck is
+GLOW_REACH = 0.7       # of the font size: how far a bubble's glow reaches, at full strength
+DRIP_LOOSE = 0.25      # the share of drips that have a drop falling below them
+BUBBLE_DRIPS = 8       # on the underside of a dripping bubble
 JAGGED_SPIKES = 22  # of a jagged bubble
 WAVES = 16          # of a wavy bubble: bumps round the outline
 WAVE_DEPTH = 0.05   # how far a wavy bubble's outline swings in and out, of its radius
@@ -98,7 +105,7 @@ class Style(object):
                  caption_tail="none", size_jitter=0.0, line_tilt=0.0, line_shift=0.0,
                  rough=0.0, bubble_stroke_width=0.0, bubble_stroke_color="auto",
                  text_color2="auto", sfx_color2="auto", gradient_angle=0.0, caption_bubble_color="auto",
-                 caption_bubble_color2="auto", caption_tail_angle=45.0):
+                 caption_bubble_color2="auto", caption_tail_angle=45.0, drip=0.0, caption_bubble_glow=0.0):
         self.font = font
         self.uppercase = uppercase
         self.text_color = text_color      # "auto" or "#RRGGBB"; used by the "custom" colors
@@ -147,6 +154,8 @@ class Style(object):
         self.caption_bubble_color = caption_bubble_color    # "auto" (the theme's) or "#RRGGBB": the fill of the caption's bubble
         self.caption_bubble_color2 = caption_bubble_color2  # "auto" or "#RRGGBB": the bottom of a gradient from it
         self.caption_tail_angle = caption_tail_angle        # degrees, with caption_tail "custom": 0 points right, 90 down
+        self.drip = drip                  # 0..1: drips run down from the letters, none to many and long; every kind of text
+        self.caption_bubble_glow = caption_bubble_glow  # 0..1: a glow of the outline's color round the caption's bubble
 
 
 class Paint(object):
@@ -684,6 +693,40 @@ def _draw_line(masks, grows, words, x, baseline, center_x, half, size, style, fo
         x += word_w
 
 
+def _drip(masks, grows, size, amount, seed):
+    # type: (List[Image.Image], List[int], int, float, int) -> List[Image.Image]
+    """Drips running down from the underside of the letters, added to every mask (the fill and its
+    outlines grow round them as they do round the letters). amount 0..1 is how many and how long."""
+    ink = np.asarray(masks[0]) > 127
+    below = ink & ~np.roll(ink, -1, axis=0)  # ink with no ink right under it: the underside of a stroke
+    rng = random.Random(seed * 131 + 7)
+    drops = Image.new("L", masks[0].size, 0)
+    pen = ImageDraw.Draw(drops)
+    gap = max(2, int(size * DRIP_GAP))
+    ys, xs = np.nonzero(below)
+    order = sorted(range(len(xs)), key=lambda i: (xs[i], ys[i]))
+    last = -gap
+    for i in order:
+        x, y = int(xs[i]), int(ys[i])
+        if x - last < gap or rng.random() > DRIP_CHANCE * (0.3 + amount):
+            continue
+        length = size * rng.uniform(*DRIP_LENGTH) * (0.4 + amount)
+        wide = max(2.0, size * rng.uniform(*DRIP_WIDTH))
+        if ink[min(ink.shape[0] - 1, y + 1):min(ink.shape[0], y + int(length) + 1), x].any():
+            continue  # something is in the way: a drip would run through a letter
+        last = x
+        pen.rectangle((x - wide * 0.35, y - wide, x + wide * 0.35, y + length), fill=255)  # the neck
+        pen.ellipse((x - wide * 0.6, y + length - wide * 0.6, x + wide * 0.6, y + length + wide * 0.8), fill=255)  # the bulb
+        if rng.random() < DRIP_LOOSE:  # one that has let go
+            fall = y + length + wide * rng.uniform(1.4, 2.6)
+            pen.ellipse((x - wide * 0.4, fall - wide * 0.5, x + wide * 0.4, fall + wide * 0.6), fill=255)
+    out = []
+    for mask, grow in zip(masks, grows):
+        grown = drops.filter(ImageFilter.MaxFilter(2 * min(grow, 15) + 1)) if grow > 0 else drops
+        out.append(ImageChops.lighter(mask, grown))
+    return out
+
+
 def render_block(lines, size, style, paint):
     # type: (List, int, Style, Paint) -> Image.Image
     """Render laid-out lines to an RGBA layer. The text block is centered in the layer."""
@@ -728,6 +771,8 @@ def render_block(lines, size, style, paint):
                                  int(round(top + heights[index] / 2.0 - turned.height / 2.0))), turned)
         top += heights[index]
     masks = _roughen(masks, style.rough, size, style.seed, stem_ratio(style.font))
+    if style.drip > 0:
+        masks = _drip(masks, grows, size, style.drip, style.seed)
     layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     ink_mask = masks[-1]
     if paint.glow is not None:
@@ -885,7 +930,7 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
         b = text_h / 2.0 * 1.42 + size * 0.4
     tail_len = size * 0.9 + b * 0.3
     thick = max(2, int(round(size * 0.09)))
-    margin = int(tail_len + max(a, b) * 0.32 + thick + 4)
+    margin = int(tail_len + max(a, b) * 0.32 + thick + 4 + (b * 0.8 + size if kind == "drip" else 0))  # drips hang below
     scale = 3
     width = int(2 * a) + 2 * margin
     height = int(2 * b) + 2 * margin
@@ -924,6 +969,17 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
             reach = (1.12 + rng.uniform(0.0, 0.3)) if index % 2 == 0 else (0.94 + rng.uniform(-0.04, 0.04))
             points.append((cx + a * reach * math.cos(angle), cy + b * reach * math.sin(angle)))
         draw.polygon(up(points), fill=255)
+    elif kind == "drip":  # an oval with drips hanging from its underside, one of them let go
+        draw.ellipse(up([(cx - a, cy - b), (cx + a, cy + b)]), fill=255)
+        for index in range(BUBBLE_DRIPS):
+            turn = math.radians(25 + 130.0 * (index + rng.uniform(-0.25, 0.25)) / (BUBBLE_DRIPS - 1))
+            x, y = cx + 0.92 * a * math.cos(turn), cy + 0.92 * b * math.sin(turn)
+            length, wide = b * rng.uniform(0.15, 0.7), size * rng.uniform(0.1, 0.17)
+            draw.rectangle(up([(x - wide * 0.4, y - wide), (x + wide * 0.4, y + length)]), fill=255)
+            draw.ellipse(up([(x - wide * 0.7, y + length - wide * 0.6), (x + wide * 0.7, y + length + wide * 0.9)]), fill=255)
+            if index == BUBBLE_DRIPS // 2:
+                fall = y + length + wide * 2.2
+                draw.ellipse(up([(x - wide * 0.45, fall - wide * 0.5), (x + wide * 0.45, fall + wide * 0.7)]), fill=255)
     elif kind == "wavy":  # an outline that shakes: fear, a trembling voice
         points = [(cx + a * (1 + WAVE_DEPTH * math.sin(WAVES * t)) * math.cos(t),
                    cy + b * (1 + WAVE_DEPTH * math.sin(WAVES * t)) * math.sin(t))
@@ -963,6 +1019,21 @@ def bubble_shape(kind, text_w, text_h, size, tail, seed, tail_angle=0.0):
         ring = ImageChops.multiply(ImageChops.subtract(outline, fill_mask), wedges)
         outline = ImageChops.lighter(ring, fill_mask)
     return fill_mask, outline, (cx, cy)
+
+
+def glow_around(layer, mask, color, reach):
+    # type: (Image.Image, Image.Image, Tuple[int, int, int], float) -> Image.Image
+    """The layer on a canvas `reach` pixels larger on every side, with a glow of `color` round the
+    shape of `mask` (a mask of the layer's size). The layer stays in the middle."""
+    r = max(1, int(round(reach)))
+    canvas = Image.new("RGBA", (layer.width + 2 * r, layer.height + 2 * r), (0, 0, 0, 0))
+    halo = Image.new("L", canvas.size, 0)
+    halo.paste(mask, (r, r))
+    halo = halo.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(max(2.0, r * 0.45)))
+    halo = halo.point(lambda v: min(255, int(v * 1.8)))
+    canvas = Image.alpha_composite(canvas, _solid(color, halo))
+    canvas.alpha_composite(layer, (r, r))
+    return canvas
 
 
 def paste_centered(image, layer, cx, cy):
