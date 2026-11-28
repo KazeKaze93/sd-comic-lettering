@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { api, type NewSession } from './api'
 import { tellHost, type NodeState } from './bridge'
 import { boxOf, bubbleShapes, turned } from './geometry'
-import type { BubbleTemplate, HostImage, Options, Pin, Region, SectionId, Settings, Shape, Slot, Source, Tool } from './types'
+import type { BubbleTemplate, CensorLook, HostImage, Options, Pin, Region, RegionKind, SectionId, Settings, Shape, Slot, Source, Tool } from './types'
 
 const FONT_KEYS = ['font', 'caption_font', 'sfx_font']
 
@@ -32,6 +32,8 @@ interface State {
   region: string | null
   /** The template the bubble tool puts down next, and how its bubble is painted. */
   stamp: { shape: BubbleTemplate['shape']; tail: BubbleTemplate['tail']; fill: 'light' | 'dark' }
+  /** What a new area drawn with the brush is for, and, for a censor, how it covers the art. */
+  paint: { kind: RegionKind; look: CensorLook }
   /** An area being dragged, and how far, in image pixels: its tint follows before anything is redrawn. */
   nudge: { id: string; dx: number; dy: number; factor?: number; turn?: number } | null
   /** The area under the pointer, with the arrow: its tint shows while the pointer is on it. */
@@ -70,6 +72,7 @@ interface State {
   /** Note that a mark was put into a text: it goes to the front of the recent ones. */
   useMark: (symbol: string) => void
   setStamp: (change: Partial<State['stamp']>) => void
+  setPaint: (change: Partial<State['paint']>) => void
   /** Put a bubble from the template into a box on the image and open the field for its text. */
   addBubble: (box: BubbleTemplate['box']) => void
   /** Give a template bubble another shape or tail. */
@@ -249,6 +252,7 @@ export const useStore = create<State>((set, get) => {
     hover: null,
     recentMarks: ['♥', '★', '✦', '♪'],
     stamp: { shape: 'oval', tail: 'down-left', fill: 'light' },
+    paint: { kind: 'text', look: 'bar' },
     busy: false,
     status: '',
     warning: false,
@@ -424,6 +428,7 @@ export const useStore = create<State>((set, get) => {
     setHover: (id) => set({ hover: id }),
     useMark: (symbol) => set((state) => ({ recentMarks: [symbol, ...state.recentMarks.filter((mark) => mark !== symbol)].slice(0, 4) })),
     setStamp: (change) => set((state) => ({ stamp: { ...state.stamp, ...change } })),
+    setPaint: (change) => set((state) => ({ paint: { ...state.paint, ...change } })),
 
     addBubble: (box) => {
       const state = get()
@@ -516,7 +521,13 @@ export const useStore = create<State>((set, get) => {
         regionCount += 1
         id = `a${Date.now().toString(36)}${regionCount}`
         // What is painted with the brush is a line to write along; an outline is a shape to fill.
-        regions = [...slot.regions, { id, kind: 'text', shapes: [shape], text: '', fill: 'none', follow: isLine(shape) }]
+        // Only text and effects are written along a line: a mark or a covered area is a shape.
+        const { kind, look } = state.paint
+        const written = kind === 'text' || kind === 'sfx'
+        regions = [
+          ...slot.regions,
+          { id, kind, shapes: [shape], text: '', fill: 'none', follow: written && isLine(shape), ...(kind === 'censor' ? { look } : {}) },
+        ]
       }
       set({ region: id, slots: { ...state.slots, [state.source]: { ...slot, regions } } })
       void get().render()

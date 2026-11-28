@@ -21,7 +21,7 @@ export interface Options {
 
 /** One thing the server drew, with its place in image pixels. */
 export interface SceneItem {
-  kind: 'bubble' | 'caption' | 'balloon' | 'sfx' | 'region' | 'path'
+  kind: 'bubble' | 'caption' | 'balloon' | 'sfx' | 'region' | 'path' | 'mark'
   text: string
   size: number
   bubble?: number
@@ -48,9 +48,13 @@ export type Shape =
   /** Rubs out what the shapes before it painted. */
   | { type: 'erase'; points: [number, number][]; width: number }
 
-export type RegionKind = 'text' | 'sfx' | 'keepout'
+export type RegionKind = 'text' | 'sfx' | 'keepout' | 'censor' | 'mark'
 
-/** An area drawn on the image: text or an effect is fitted into it, or everything keeps out of it. */
+/** How a censor area covers the art. */
+export type CensorLook = 'bar' | 'white' | 'mosaic' | 'blur'
+
+/** An area drawn on the image: text or an effect is fitted into it, everything keeps out of it, it is
+ * covered (censor), or one mark stands in it. */
 export interface Region {
   id: string
   kind: RegionKind
@@ -67,6 +71,10 @@ export interface Region {
   flip?: boolean
   /** Set on a bubble made from a template, so its shape and tail can still be changed. */
   template?: BubbleTemplate
+  /** Censor areas: how the art under them is covered; a bar when not set. */
+  look?: CensorLook
+  /** Mark areas: '#rrggbb', or none for white with a dark outline. */
+  color?: string
 }
 
 export type Tool = 'off' | 'bubble' | 'brush' | 'eraser'

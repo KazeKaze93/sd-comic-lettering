@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { api } from '../api'
-import { boxOf, bubbleShapes, placeHandles, turned, type Box, type CornerSide, type KnobSide } from '../geometry'
+import { boxOf, bubbleShapes, placeHandles, textless, turned, type Box, type CornerSide, type KnobSide } from '../geometry'
 import { useStore } from '../store'
 import type { Pin, Region, SceneItem, Shape, Slot } from '../types'
 import { Button } from './controls'
@@ -178,6 +178,7 @@ const NAMES: Record<SceneItem['kind'], string> = {
   sfx: 'effect',
   region: 'area',
   path: 'area',
+  mark: 'mark',
 }
 
 // What the hand drew is in the color of the hand; an area to keep clear warns.
@@ -185,8 +186,9 @@ const TINTS: Record<Region['kind'], string> = {
   text: 'rgb(var(--cl-hand))',
   sfx: 'rgb(var(--cl-hand))',
   keepout: 'rgb(var(--cl-danger))',
+  censor: 'rgb(var(--cl-hand))',
+  mark: 'rgb(var(--cl-hand))',
 }
-
 function pathOf(points: [number, number][], closed: boolean) {
   return points.map(([x, y], index) => `${index ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ') + (closed ? ' Z' : '')
 }
@@ -227,7 +229,7 @@ function Areas({ slot, drawing }: { slot: Slot; drawing: Shape | null }) {
     region.id === hover ||
     (nudge !== null && nudge.id === region.id) ||
     tool === 'eraser' ||
-    (region.kind === 'keepout' ? tool !== 'off' : !region.text.trim())
+    (textless(region) ? tool !== 'off' : !region.text.trim())
   const rubbing = drawing && drawing.type === 'erase' ? drawing : null
   return (
     <svg viewBox={`0 0 ${slot.width} ${slot.height}`} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
@@ -809,7 +811,7 @@ function AreaField({ region, slot, scale }: { region: Region; slot: Slot; scale:
   if (!box) return null
   const wide = 232
   // With text: the bar of marks, two rows of text and the line under them.
-  const tall = region.kind === 'keepout' ? 40 : 124
+  const tall = textless(region) ? 40 : 124
   const left = Math.max(0, Math.min(box[0] * scale, slot.width * scale - wide))
   // Under the area, clear of its corner handle; above it when there is no room under, and
   // then above the turn knob too, which stands on a stem over the area.
@@ -825,7 +827,7 @@ function AreaField({ region, slot, scale }: { region: Region; slot: Slot; scale:
       style={{ left, top, width: wide }}
       onPointerDown={(event) => event.stopPropagation()}
     >
-      {region.kind !== 'keepout' && (
+      {!textless(region) && (
         <div>
           <MarksBar
             label="Area"
@@ -839,7 +841,9 @@ function AreaField({ region, slot, scale }: { region: Region; slot: Slot; scale:
             value={region.text}
             rows={2}
             spellCheck={false}
-            placeholder={region.kind === 'sfx' ? 'One effect: BOOM, THUD x3' : 'Text for this area'}
+            placeholder={
+              region.kind === 'sfx' ? 'One effect: BOOM, THUD x3' : region.kind === 'mark' ? 'Pick a mark above' : 'Text for this area'
+            }
             onChange={(event) => changeRegion(region.id, { text: event.target.value }, false)}
             onBlur={() => void render()}
             onKeyDown={(event) => {
@@ -852,7 +856,7 @@ function AreaField({ region, slot, scale }: { region: Region; slot: Slot; scale:
         </div>
       )}
       <div className="flex items-center justify-between gap-2 text-[11px] text-cl-muted">
-        <span>{region.kind === 'keepout' ? 'Kept clear' : 'Ctrl+Enter when done'}</span>
+        <span>{region.kind === 'keepout' ? 'Kept clear' : region.kind === 'censor' ? 'Covered' : 'Ctrl+Enter when done'}</span>
         <span className="flex items-center gap-2">
           <button type="button" className="hover:text-cl-danger" onClick={() => removeRegion(region.id)}>
             Delete

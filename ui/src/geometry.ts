@@ -1,4 +1,7 @@
-import type { BubbleShape, BubbleTail, BubbleTemplate, Shape } from './types'
+import type { BubbleShape, BubbleTail, BubbleTemplate, Region, Shape } from './types'
+
+/** Areas that carry no text: they are told apart by their kind alone. */
+export const textless = (region: Region) => region.kind === 'keepout' || region.kind === 'censor'
 
 export type Box = [number, number, number, number]
 

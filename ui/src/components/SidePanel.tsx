@@ -2,10 +2,10 @@ import { useRef, useState, type ReactNode } from 'react'
 import { useAssetStyles } from '../assetStyles'
 import { lineFates } from '../lines'
 import { useStore } from '../store'
-import { BUBBLE_SHAPES, BUBBLE_TAILS } from '../geometry'
+import { BUBBLE_SHAPES, BUBBLE_TAILS, textless } from '../geometry'
 import { BubblesField } from './BubblesField'
 import { MarksBar } from './MarksBar'
-import type { BubbleShape, BubbleTail, Region, RegionKind, SectionId, Tool } from '../types'
+import type { BubbleShape, BubbleTail, CensorLook, Region, RegionKind, SectionId, Tool } from '../types'
 import { Button, ColorField, Icon, IconButton, Section, Segmented, Select, Slider, Toggle } from './controls'
 
 type FieldName = 'text' | 'caption' | 'sfx'
@@ -70,7 +70,15 @@ const CUSTOM_MOOD: SliderSpec[] = [
 const KINDS: { value: RegionKind; label: string }[] = [
   { value: 'text', label: 'Text' },
   { value: 'sfx', label: 'Effect' },
+  { value: 'mark', label: 'Mark' },
+  { value: 'censor', label: 'Censor' },
   { value: 'keepout', label: 'Keep out' },
+]
+const LOOKS: { value: CensorLook; label: string }[] = [
+  { value: 'bar', label: 'Black' },
+  { value: 'white', label: 'White' },
+  { value: 'mosaic', label: 'Mosaic' },
+  { value: 'blur', label: 'Blur' },
 ]
 const FILLS: { value: Region['fill']; label: string }[] = [
   { value: 'none', label: 'On the art' },
@@ -78,13 +86,13 @@ const FILLS: { value: Region['fill']; label: string }[] = [
   { value: 'dark', label: 'Dark bubble' },
 ]
 
-const KIND_NAMES: Record<RegionKind, string> = { text: 'text', sfx: 'effect', keepout: 'keep out' }
+const KIND_NAMES: Record<RegionKind, string> = { text: 'text', sfx: 'effect', keepout: 'keep out', censor: 'censor', mark: 'mark' }
 
 /** What to do with the tool in hand, in a line; shown while no area is picked. */
 const TOOL_HINTS: Record<Tool, string> = {
   off: 'Pick a drawing tool on the left, or click an area to change it.',
   bubble: 'Drag on the image where the bubble goes, or just click.',
-  brush: 'Paint where the words go. A field for the text opens beside it.',
+  brush: 'Paint where it goes: the words, a mark, or a cover. A field opens beside it for the text or the mark.',
   eraser: 'Rub out what was painted.',
 }
 
@@ -97,7 +105,8 @@ function AreasPanel() {
   const pickedId = useStore((state) => state.region)
   const regions = useStore((state) => state.slots[state.source]?.regions)
   const stamp = useStore((state) => state.stamp)
-  const { setBrush, pickRegion, changeRegion, removeRegion, undoShape, render, setStamp, reshape } = useStore.getState()
+  const paint = useStore((state) => state.paint)
+  const { setBrush, pickRegion, changeRegion, removeRegion, undoShape, render, setStamp, setPaint, reshape } = useStore.getState()
   const shapes = BUBBLE_SHAPES.map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1) }))
   if (!regions) return null
   const picked = regions.some((region) => region.id === pickedId) ? pickedId : null
@@ -110,6 +119,12 @@ function AreasPanel() {
             <Select label="Tail" value={stamp.tail} options={BUBBLE_TAILS} onChange={(tail) => setStamp({ tail: tail as BubbleTail })} />
             <Select label="Bubble color" value={stamp.fill} options={['light', 'dark']} onChange={(fill) => setStamp({ fill: fill as 'light' | 'dark' })} />
           </div>
+        </>
+      )}
+      {picked === null && tool === 'brush' && (
+        <>
+          <Segmented<RegionKind> compact value={paint.kind} options={KINDS} onChange={(kind) => setPaint({ kind })} />
+          {paint.kind === 'censor' && <Segmented<CensorLook> compact value={paint.look} options={LOOKS} onChange={(look) => setPaint({ look })} />}
         </>
       )}
       {picked === null && (tool === 'brush' || tool === 'eraser') && (
@@ -137,7 +152,11 @@ function AreasPanel() {
               <span className="shrink-0 text-xs font-medium text-cl-text">Area {index + 1}</span>
               <span className="shrink-0 text-[11px] text-cl-muted">{KIND_NAMES[region.kind]}</span>
               <span className="min-w-0 flex-1 truncate text-[11px] text-cl-muted">
-                {region.kind !== 'keepout' && region.text.trim() ? region.text.trim().replace(/\s+/g, ' ') : '—'}
+                {region.kind === 'censor'
+                  ? (LOOKS.find((look) => look.value === (region.look ?? 'bar'))?.label ?? '—')
+                  : !textless(region) && region.text.trim()
+                    ? region.text.trim().replace(/\s+/g, ' ')
+                    : '—'}
               </span>
             </button>
             <IconButton label={`Delete area ${index + 1}`} onClick={() => removeRegion(region.id)}>
@@ -168,7 +187,33 @@ function AreasPanel() {
                 </Button>
               </span>
             </div>
-            <Segmented value={region.kind} options={KINDS} onChange={(kind) => changeRegion(region.id, { kind })} />
+            <Segmented<RegionKind> compact value={region.kind} options={KINDS} onChange={(kind) => changeRegion(region.id, { kind })} />
+            {region.kind === 'censor' && (
+              <>
+                <Segmented<CensorLook> compact value={region.look ?? 'bar'} options={LOOKS} onChange={(look) => changeRegion(region.id, { look })} />
+                {(region.look === 'mosaic' || region.look === 'blur') && (
+                  <Slider
+                    label="Strength, %"
+                    hint="How coarse the mosaic is, or how far the blur reaches"
+                    value={Math.round((region.scale ?? 1) * 100)}
+                    min={30}
+                    max={400}
+                    step={10}
+                    onChange={(value) => changeRegion(region.id, { scale: value / 100 }, false)}
+                    onCommit={() => void render()}
+                  />
+                )}
+              </>
+            )}
+            {region.kind === 'mark' && (
+              <ColorField
+                label="Mark color"
+                hint="auto: white with a dark outline"
+                value={region.color ?? 'auto'}
+                onDraft={(next) => changeRegion(region.id, { color: next === 'auto' ? undefined : next }, false)}
+                onCommit={(next) => changeRegion(region.id, { color: next === 'auto' ? undefined : next })}
+              />
+            )}
             {region.template && (
               <>
                 <Segmented<BubbleShape> value={region.template.shape} options={shapes} onChange={(shape) => reshape(region.id, { shape })} />
@@ -176,13 +221,13 @@ function AreasPanel() {
               </>
             )}
             {region.kind === 'text' && <Segmented value={region.fill} options={FILLS} onChange={(fill) => changeRegion(region.id, { fill })} />}
-            {region.kind !== 'keepout' && region.shapes.some((shape) => shape.type === 'stroke') && (
+            {(region.kind === 'text' || region.kind === 'sfx') && region.shapes.some((shape) => shape.type === 'stroke') && (
               <Toggle checked={region.follow === true} onChange={(follow) => changeRegion(region.id, { follow })} label="Write along the brush stroke" />
             )}
-            {region.kind !== 'keepout' && region.follow === true && (
+            {(region.kind === 'text' || region.kind === 'sfx') && region.follow === true && (
               <Toggle checked={region.flip === true} onChange={(flip) => changeRegion(region.id, { flip })} label="Turn the text round" />
             )}
-            {region.kind !== 'keepout' && (
+            {(region.kind === 'text' || region.kind === 'sfx' || region.kind === 'mark') && (
               <>
                 <Slider
                   label="Size, %"
