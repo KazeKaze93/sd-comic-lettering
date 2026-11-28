@@ -31,6 +31,8 @@ SYMBOLS = {
     u"\u2666": "diamond", u"\u2660": "spade", u"\u2663": "club",
 }
 SYMBOL_WIDTH = 0.95  # of the font size
+SHAPED_WORDS = 60  # a text of more words is only wrapped, not shaped: the shaping grows with their square
+WIDTH_CACHE = 65536  # measured words kept; a page of text at every size the fitting tries is far fewer
 
 # What can be scattered around a caption or a sound effect.
 EXTRAS = {"none": None, "hearts": "heart", "sparkles": "spark", "stars": "star",
@@ -231,16 +233,23 @@ def pieces(word):
     return result
 
 
+@lru_cache(maxsize=WIDTH_CACHE)
+def _text_length(font, text):
+    # The fitting measures the same words at the same sizes again and again, one layout after
+    # another; a font is one object per (name, size) (load_font), so it is a fine cache key.
+    return font.getlength(text)
+
+
 def text_width(font, word):
     """Width of a word, counting drawn symbols at their own width."""
-    return sum(font.size * SYMBOL_WIDTH if kind else font.getlength(text)
+    return sum(font.size * SYMBOL_WIDTH if kind else _text_length(font, text)
                for kind, text in pieces(word))
 
 
 def layout(paragraphs, fonts, max_width):
     """Greedy word wrap. Returns [(words, width)], words = [(text, emphasized, width, glued)]."""
     base, big = fonts
-    space = base.getlength(" ")
+    space = _text_length(base, " ")
     lines = []
     for para in paragraphs:
         current = []
@@ -274,11 +283,11 @@ def layout_shaped(paragraphs, fonts, count):
     if len(paragraphs) != 1:
         return None
     base, big = fonts
-    space = base.getlength(" ")
-    tokens = [(word, emph, text_width(big if emph else base, word), glue)
+    space = _text_length(base, " ")
+    tokens =[(word, emph, text_width(big if emph else base, word), glue)
               for word, emph, glue in paragraphs[0]]
     total_tokens = len(tokens)
-    if count < 2 or count > total_tokens:
+    if count < 2 or count > total_tokens or total_tokens > SHAPED_WORDS:
         return None
     gaps = [0.0 if glue else space for _, _, _, glue in tokens]
     reach = [0.0]

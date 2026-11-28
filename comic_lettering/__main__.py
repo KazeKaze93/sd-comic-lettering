@@ -7,7 +7,7 @@ from typing import Any, List, Tuple
 from PIL import Image
 
 from . import PLACEMENTS, Style, font_names, letter
-from .web import CHOICES, log_warnings, read_layout
+from .web import CHOICES, LIMITS, log_warnings, read_layout
 
 TRUE_WORDS = ("1", "true", "yes", "on")
 FONT_OPTIONS = ("font", "sfx_font", "caption_font")  # names of fonts; caption_font may also be empty
@@ -23,7 +23,11 @@ def option_value(style, name, value):
     if isinstance(current, bool):  # before int: bool is an int, and bool("false") is True
         return value.strip().lower() in TRUE_WORDS
     if isinstance(current, (int, float)):
-        return type(current)(value)
+        number = type(current)(value)
+        low, high = LIMITS.get(name, (None, None))
+        if low is not None and not low <= number <= high:  # also false for NaN
+            raise ValueError("%s is outside %s..%s" % (value, low, high))
+        return number
     allowed = font_names() + [""] if name in FONT_OPTIONS else CHOICES.get(name)
     if allowed is not None and value not in allowed:
         raise ValueError("%s is not one of: %s" % (value, ", ".join(item for item in allowed if item)))

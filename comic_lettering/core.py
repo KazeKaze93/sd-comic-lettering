@@ -11,10 +11,11 @@ from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage as ndi
 
 from .detect import Bubble, detect_bubbles, edge_energy, erase_letters, luminance
+from .fonts import DEFAULT_FONT, list_fonts, missing_glyphs
 from .people import person_mask
 from .render import (EXTRAS, MOODS, PALETTES, SYMBOLS, Paint, Style, _solid, block_size, bubble_shape,
                      decorate, get_fonts, layout, layout_shaped, line_heights, parse_color,
-                     parse_text, paste_centered, render_block, shape_score, stem_ratio)
+                     parse_text, paste_centered, render_block, shape_score, stem_ratio, text_width)
 
 PLACEMENTS = ["auto", "top", "bottom", "center", "top-left", "top-right", "bottom-left",
               "bottom-right"]
@@ -30,8 +31,13 @@ SIZE_MARK = re.compile(r"^\[\s*(\d+(?:[.,]\d+)?)\s*%?\s*\]\s*")
 LARGEST_SIZE = 30.0  # % of image height: the largest font size any text is given
 FLOOR_SIZE = 0.012   # share of image height: no text is drawn smaller, readable or not
 FLOOR_PX = 8         # the same in pixels, for small images
+CAP_HEIGHT = 0.78    # of a line's height without its spacing: capitals, not the full em box
+SOLID_SHARE = 0.97   # of a line's box that must lie inside the room of a bubble
 SHRINK = 0.93        # the step down from one font size tried to the next
 NOT_A_COLOR = (-1, -1, -1)  # what parse_color returns for text that is no color, to tell it from a real one
+SHOWN_LETTERS = 8    # how many of a font's missing letters a warning names
+FONT_REPLACED = u"The font \"%s\" has no letters for %s, so \"%s\" was used for the %s."
+FONT_BOXES = u"The font \"%s\" has no letters for %s in the %s: they are drawn as empty boxes."
 BREAKS_DROPPED = (u"Bubble %d: the line breaks typed with \"|\" do not fit, "
                   u"so its text was wrapped automatically.")
 
@@ -126,6 +132,8 @@ def arrange(image, text="", caption="", spill=True, placement="auto", style=None
     if not lines and not caption and not numbers and not effects and not any(area["text"] for area in areas):
         scene["empty"] = True  # nothing asked for: draw() hands the image back untouched
         return scene
+    style = _with_letters(style, [] if numbers else lines, caption, effects, areas, info["warnings"])
+    scene["style"] = dict(vars(style))
     rgb = np.array(image.convert("RGB"))
     height = rgb.shape[0]
     bubbles = detect_bubbles(rgb, white_threshold, rtl=rtl)  # also so nothing lands on them
@@ -215,6 +223,51 @@ def arrange(image, text="", caption="", spill=True, placement="auto", style=None
     return scene
 
 
+def _letters_of(text, uppercase):
+    # type: (str, bool) -> str
+    """The characters of a text that are drawn from a font: not the marks that are drawn as shapes."""
+    words = [word for paragraph in parse_text(text, uppercase) for word, _, _ in paragraph]
+    return "".join(ch for ch in "".join(words) if ch not in SYMBOLS)
+
+
+def _region_text(areas, kind, filled=None):
+    # type: (List[Dict], str, Optional[bool]) -> str
+    """The texts of the regions of one kind, one per line; filled: only those painted as a bubble (True) or not (False)."""
+    return "\n".join(area["text"] for area in areas
+                     if area["kind"] == kind and (filled is None or (area["fill"] != "none") == filled))
+
+
+def _with_letters(style, lines, caption, effects, areas, warnings):
+    # type: (Style, List[str], str, List[str], List[Dict], List[str]) -> Style
+    """The style, with another font for a kind of text whose font lacks letters it uses.
+
+    A font that has no glyph for a letter draws an empty box and says nothing, so the
+    default font, which has Latin and Cyrillic, stands in for the whole kind of text
+    (bubbles, caption, sound effects: one font each) and the warning says what happened.
+    When it lacks the letters too, the text stays as it is and the warning says so. Text that
+    spills into the caption is not looked at: which lines spill is only known later."""
+    kinds = [
+        ("bubbles", "font", "\n".join([_Line(line).stacked for line in lines] + [_region_text(areas, "text", True)])),
+        ("caption", "caption_font", "\n".join([caption, _region_text(areas, "text", False)])),
+        ("sound effects", "sfx_font", "\n".join(effects + [_region_text(areas, "sfx")])),
+    ]
+    look = style
+    for kind, field, text in kinds:
+        name = getattr(look, field) or look.font
+        missing = missing_glyphs(name, _letters_of(text, look.uppercase))
+        if not missing:
+            continue
+        shown = " ".join(missing[:SHOWN_LETTERS]) + (u" …" if len(missing) > SHOWN_LETTERS else "")
+        if name != DEFAULT_FONT and DEFAULT_FONT in list_fonts() and not missing_glyphs(DEFAULT_FONT, missing):
+            if look is style:
+                look = copy.copy(style)  # the caller's style stays as it was
+            setattr(look, field, DEFAULT_FONT)
+            warnings.append(FONT_REPLACED % (name, shown, DEFAULT_FONT, kind))
+        else:
+            warnings.append(FONT_BOXES % (name, shown, kind))
+    return look
+
+
 def draw(image, scene):
     # type: (Image.Image, Dict) -> Image.Image
     """Draw a scene made by arrange() onto the image it was made for."""
@@ -269,6 +322,12 @@ def draw(image, scene):
 REGION_SFX = 1000  # the sound effects of regions are numbered from here
 
 
+def _is_number(value):
+    # type: (object) -> bool
+    """A real, finite number: not a bool, and neither NaN nor infinity (JSON can carry both)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def _regions(regions):
     """The regions with only what they may carry; see arrange()."""
     clean = []
@@ -280,13 +339,12 @@ def _regions(regions):
             if not isinstance(shape, dict) or not isinstance(shape.get("points"), list):
                 continue
             points = [[float(p[0]), float(p[1])] for p in shape["points"][:4000]
-                      if isinstance(p, (list, tuple)) and len(p) == 2
-                      and all(isinstance(v, (int, float)) and not isinstance(v, bool) and v == v for v in p)]
+                      if isinstance(p, (list, tuple)) and len(p) == 2 and all(_is_number(v) for v in p)]
             if shape.get("type") == "polygon" and len(points) >= 3:
                 shapes.append({"type": "polygon", "points": points})
             elif shape.get("type") in ("stroke", "erase") and points:
                 wide = shape.get("width")
-                wide = float(wide) if isinstance(wide, (int, float)) and not isinstance(wide, bool) and wide == wide else 20.0
+                wide = float(wide) if _is_number(wide) else 20.0
                 shapes.append({"type": shape["type"], "points": points, "width": max(2.0, min(2000.0, wide))})
         if not any(shape["type"] != "erase" for shape in shapes):
             continue
@@ -295,9 +353,7 @@ def _regions(regions):
 
         def number_of(key, low, high, default):
             value = region.get(key)
-            if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value:
-                return max(low, min(high, float(value)))
-            return default
+            return max(low, min(high, float(value))) if _is_number(value) else default
 
         clean.append({"id": str(region.get("id") or number)[:40], "kind": kind, "shapes": shapes[:200],
                       "text": "" if kind == "keepout" else text.replace("\r", "").strip(),
@@ -569,7 +625,7 @@ def _pin(pin):
     if isinstance(pin, dict):
         for key in ("cx", "cy", "size", "rotation", "reach"):
             value = pin.get(key)
-            if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value:
+            if _is_number(value):
                 clean[key] = float(value)
         if "size" in clean:
             clean["size"] = max(8, min(2000, int(round(clean["size"]))))
@@ -857,16 +913,33 @@ def _fits(lines, size, style, inner, cy, cx):
         top += heights[index]
         if not words:
             continue
-        ink = int(heights[index] / style.line_spacing * 0.78)  # capitals, not the full em box
+        ink = int(heights[index] / style.line_spacing * CAP_HEIGHT)
         y0 = int(line_top + (heights[index] - ink) / 2.0) - room
         y1 = y0 + ink + 2 * room
         x0 = int(cx - width / 2.0) - room
         x1 = int(math.ceil(cx + width / 2.0)) + room
         if y0 < 0 or x0 < 0 or y1 > inner.shape[0] or x1 > inner.shape[1]:
             return False
-        if inner[y0:y1, x0:x1].mean() < 0.97:
+        if inner[y0:y1, x0:x1].mean() < SOLID_SHARE:
             return False
     return True
+
+
+def _room_for(paragraphs, fonts, size, style, area):
+    # type: (List[List[Tuple]], Tuple, int, Style, int) -> bool
+    """Can the text fit at all, however it is broken, in a bubble with `area` pixels of room?
+
+    A cheap test run before the layouts are tried: _fits wants every line's box almost
+    solid inside the room, so the room cannot be smaller than the words laid side by side
+    at the height of their capitals. Text far too long for its bubble fails it at once at
+    every size, instead of being broken into lines in a dozen ways at each of sixty sizes.
+    With an outline the boxes of neighbouring lines overlap and the sum is no bound: True.
+    """
+    if _outline_room(style, size):
+        return True
+    base, big = fonts
+    letters = sum(text_width(big if emph else base, word) for para in paragraphs for word, emph, _ in para)
+    return area >= SOLID_SHARE * max(0.0, CAP_HEIGHT * size - 1) * letters  # the -1: ink is rounded down
 
 
 class _Line(object):
@@ -1038,7 +1111,8 @@ def _size_range(image_height, style, strict):
     smallest = max(FLOOR_PX, int(FLOOR_SIZE * image_height))
     if strict:
         smallest = max(smallest, int(round(style.bubble_min_size / 100.0 * image_height)))
-    return smallest, max(smallest, int(style.bubble_size / 100.0 * image_height))
+    largest = style.bubble_size if _is_number(style.bubble_size) else Style().bubble_size  # not NaN, not infinity
+    return smallest, max(smallest, int(min(largest, LARGEST_SIZE) / 100.0 * image_height))
 
 
 def _fit_text(image_height, bubble, paragraphs, style, strict):
@@ -1053,14 +1127,17 @@ def _fit_text(image_height, bubble, paragraphs, style, strict):
     back to the smallest size even if it overflows.
     """
     inner, cy, cx, body_w = _inner(bubble, style)
+    area = int(inner.sum())
     smallest, size = _size_range(image_height, style, strict)
     largest = None   # the largest size at which anything fits
     best = None      # (quality, lines, size)
     while True:
         fonts = get_fonts(style, size)
-        candidates = [layout(paragraphs, fonts, body_w * fraction)
-                      for fraction in (0.95, 0.82, 0.7, 0.58, 0.46)]
-        candidates += [layout_shaped(paragraphs, fonts, count) for count in range(2, 7)]
+        candidates = []
+        if _room_for(paragraphs, fonts, size, style, area):
+            candidates = [layout(paragraphs, fonts, body_w * fraction)
+                          for fraction in (0.95, 0.82, 0.7, 0.58, 0.46)]
+            candidates += [layout_shaped(paragraphs, fonts, count) for count in range(2, 7)]
         for lines in candidates:
             if lines is None or not _fits(lines, size, style, inner, cy, cx):
                 continue
@@ -1578,7 +1655,7 @@ def _draw_sfx(image, item, static, taken, style, pal, width, height):
         if layer is None:
             return image
     if layer.width > width * 0.9 or layer.height > height * 0.9:
-        layer.thumbnail((int(width * 0.9), int(height * 0.9)), Image.LANCZOS)
+        layer.thumbnail((max(1, int(width * 0.9)), max(1, int(height * 0.9))), Image.LANCZOS)  # a 1 px image has no 0 px room
     cx = min(max(x + nominal_w / 2.0, layer.width / 2.0), width - layer.width / 2.0)
     cy = min(max(y + nominal_h / 2.0, layer.height / 2.0), height - layer.height / 2.0)
     # An effect made of symbols alone gets no marks around it: hearts around hearts.

@@ -5,6 +5,7 @@ import base64
 import datetime
 import io
 import json
+import math
 import os
 import re
 import sys
@@ -113,6 +114,16 @@ DEFAULTS = {
     "caption_bubble_theme": "light", "caption_tail": "none", "size_jitter": 0.0,
     "line_tilt": 0.0, "line_shift": 0.0, "rough": 0.0, "line_spacing": 1.08,
 }
+# The range of each number: the editor's sliders and the ComfyUI node's inputs have the same,
+# and a value outside it (from a hand-edited file or a call to the route) is brought back into it.
+LIMITS = {
+    "bubble_size": (1.0, 30.0), "bubble_min_size": (0.5, 10.0), "margin": (0.0, 0.3), "free_size": (1.0, 30.0),
+    "stroke_width": (0.0, 0.5), "shadow": (0.0, 1.0), "sfx_size": (1.0, 30.0), "sfx_tilt": (0.0, 45.0),
+    "sfx_opacity": (0.1, 1.0), "jitter": (0.0, 1.0), "size_jitter": (0.0, 1.0), "rough": (0.0, 1.0),
+    "line_tilt": (0.0, 15.0), "line_shift": (0.0, 1.0), "line_spacing": (0.7, 1.6), "arc": (-1.0, 1.0),
+    "rotation": (-45.0, 45.0), "opacity": (0.1, 1.0), "soften": (0.0, 3.0), "grain": (0.0, 1.0),
+    "bubble_stroke_width": (0.0, 0.3), "white_threshold": (40, 255),
+}
 # Lists a saved value must belong to; anything else falls back to the default.
 CHOICES = {
     "placement": PLACEMENTS, "bubble_colors": list(PALETTES), "caption_colors": list(PALETTES),
@@ -156,6 +167,11 @@ def clean_values(values):
             values[key] = DEFAULTS[key]
     for key in ("seed", "sfx_seed", "white_threshold"):
         values[key] = int(values.get(key) or 0)
+    for key, (low, high) in LIMITS.items():
+        value = values[key]
+        if not math.isfinite(value):  # NaN or infinity: JSON can carry both
+            value = DEFAULTS[key]
+        values[key] = type(DEFAULTS[key])(max(low, min(high, value)))
     return values
 
 
@@ -220,15 +236,18 @@ def load_auto():
 
 
 def save_settings(values, auto=None):
-    """Write the look and, when given, what is lettered onto new images."""
+    """Write the look and, when given, what is lettered onto new images.
+
+    The file is written beside itself and moved into place, so a crash half way leaves the
+    old settings, not half of the new ones (which would read as none). Raises OSError when
+    it cannot be written: the page tells the person, and the settings are not saved."""
     with _lock:
         data = dict(merge_values(values))
         data[AUTO_KEY] = auto if auto is not None else load_auto()
-        try:
-            with io.open(SETTINGS_FILE, "w", encoding="utf-8") as handle:
-                handle.write(json.dumps(data, indent=2, sort_keys=True))
-        except (IOError, OSError):
-            pass
+        pending = SETTINGS_FILE + ".tmp"
+        with io.open(pending, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(data, indent=2, sort_keys=True))
+        os.replace(pending, SETTINGS_FILE)
 
 
 def make_style(s):
@@ -277,7 +296,8 @@ def new_session(image, name=""):
     """Keep an image to letter; returns the id the page refers to it by."""
     info = image.info.get("parameters") if isinstance(image.info, dict) else None
     session = {"id": uuid.uuid4().hex, "image": image.convert("RGB"), "result": None, "name": name,
-               "parameters": info if isinstance(info, str) else None, "version": 0, "png": {}}
+               "parameters": info if isinstance(info, str) else None, "version": 0, "png": {},
+               "rendering": threading.Lock()}  # one render of this image at a time, see render_session
     with _lock:
         _sessions[session["id"]] = session
         while len(_sessions) > MAX_SESSIONS:
@@ -299,12 +319,16 @@ def render_session(session, text, caption, sfx, numbers, settings, pins=None, re
     pins, regions: what was placed and drawn by hand on the page, see arrange().
     """
     s = merge_values(settings)
-    scene = make_scene(session["image"], text or "", caption or "", bool(numbers), s, sfx or "", pins, regions)
-    result = draw(session["image"], scene)
-    with _lock:
-        session["result"] = None if scene.get("empty") else result
-        session["version"] += 1
-        session["png"].pop("result", None)
+    # Renders of one image take turns, in the order they came. Side by side, a slow older one
+    # that finished last would put its picture over the newer one's, under the newer one's version.
+    with session["rendering"]:
+        scene = make_scene(session["image"], text or "", caption or "", bool(numbers), s, sfx or "", pins, regions)
+        result = draw(session["image"], scene)
+        with _lock:
+            session["result"] = None if scene.get("empty") else result
+            session["version"] += 1
+            session["png"].pop("result", None)
+            version = session["version"]
     message, warning = describe(scene["info"])
     if scene["info"].get("regions"):
         # The count belongs to the first sentence; whatever describe() added comes after it.
@@ -312,7 +336,7 @@ def render_session(session, text, caption, sfx, numbers, settings, pins=None, re
         message = "%s, areas filled: %d%s%s" % (head, scene["info"]["regions"], dot, notes)
     if scene.get("empty"):
         message, warning = "No text: this is the original image.", False
-    return {"version": session["version"], "status": message, "warning": warning, "empty": bool(scene.get("empty")),
+    return {"version": version, "status": message, "warning": warning, "empty": bool(scene.get("empty")),
             "info": scene["info"], "items": scene["items"], "bubbles": scene.get("bubbles", [])}
 
 
@@ -399,7 +423,10 @@ def answer_settings(body):
         for key in ("text", "caption", "sfx"):
             if isinstance(body["auto"].get(key), str):
                 auto[key] = body["auto"][key]
-    save_settings(body.get("settings") or {}, auto)
+    try:
+        save_settings(body.get("settings") or {}, auto)
+    except OSError as error:  # IOError is the same class
+        return 500, {"error": "Could not save the settings: %s" % error}
     return 200, {"ok": True}
 
 

@@ -1,7 +1,8 @@
 """Font discovery: the user's fonts/ folder, the bundled fonts, then a few system fonts."""
 import os
+import unicodedata
 from functools import lru_cache
-from typing import Dict
+from typing import Dict, List, Tuple
 
 from PIL import ImageFont
 
@@ -76,6 +77,10 @@ def list_fonts():
 
 
 DEFAULT_FONT = "Comic Relief Bold"  # bundled, covers Latin and Cyrillic
+GLYPH_PROBE_SIZE = 32  # pixels: only for telling glyphs apart, any size will do
+# A character no font has a glyph for: what a font draws for it, it draws for every letter it lacks.
+NOT_A_CHARACTER = u"\U0010FFFF"
+INVISIBLE = ("Cc", "Cf", "Zs", "Zl", "Zp")  # Unicode categories of characters that are not meant to show
 
 
 def font_names():
@@ -85,6 +90,32 @@ def font_names():
         names.remove(DEFAULT_FONT)
         names.insert(0, DEFAULT_FONT)
     return names or ["default"]
+
+
+@lru_cache(maxsize=None)
+def _glyph(name, char):
+    # type: (str, str) -> Tuple[Tuple[int, int], bytes]
+    """What the font draws for a character: the size and the pixels of its mask."""
+    mask = load_font(name, GLYPH_PROBE_SIZE).getmask(char)
+    return tuple(mask.size), bytes(mask)
+
+
+def missing_glyphs(name, text):
+    # type: (str, str) -> str
+    """The characters of `text` that the font has no glyph for, in order, each once.
+
+    The font draws an empty box for such a letter, and nothing else says so. A name that
+    is no font found is a font that is not used (a stand-in is), so nothing is missing."""
+    if not (os.path.isfile(name) or name in list_fonts()):
+        return ""
+    absent = _glyph(name, NOT_A_CHARACTER)
+    found = []  # type: List[str]
+    for char in text:
+        if unicodedata.category(char) in INVISIBLE or char in found:
+            continue
+        if _glyph(name, char) == absent:
+            found.append(char)
+    return "".join(found)
 
 
 @lru_cache(maxsize=256)
