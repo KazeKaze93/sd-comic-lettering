@@ -545,3 +545,30 @@ def test_narration_is_drawn_in_its_box():
     assert item["kind"] == "box" and item["box_kind"] == "narration"
     out = draw(page, scene)
     assert pages.CAPTION_FILL in [out.getpixel((x, 80)) for x in range(40, 500, 3)]
+
+
+def test_spec_breaks_become_line_breaks_and_the_editor_places_like_the_command_line(tmp_path):
+    folder = spec_folder(tmp_path)
+    path = str(folder / "page_07_test.txt")
+    text = TALL_RIGHT_SPEC.replace("bubble: Hello there.", "bubble: [5]Hello|there.")
+    (folder / "page_07_test.txt").write_text(text, encoding="utf-8")
+    status, opened = web.answer_page_import({"path": path, "page": "7"})
+    bubble = [r for r in opened["lettering"]["regions"] if r["kind"] == "text"][0]
+    assert bubble["text"] == "Hello\nthere." and bubble["text_size"] == 5  # no "|" drawn; the size mark kept apart
+    status, made = web.answer_page_compose({"page": dict(opened["page"])})
+    regions = opened["lettering"]["regions"]
+    for region in regions:
+        if region.get("template") and not region["shapes"]:
+            region["shapes"] = [pages._rect_shape(region["template"]["box"])]
+    # with the spec's font and capitals, as the editor sends them, the engine places as the command line does
+    status, placed = web.answer_page_place({"session": made["session"], "regions": regions, "font": "Bangers",
+                                            "uppercase": True})
+    assert status == 200, placed
+    report = pages.compose_page(path, str(tmp_path / "out"))
+    cli = [e["box"] for p in report["pages"][0]["panels"] for e in p["elements"]]
+    editor = [placed["placed"][r["id"]] for r in regions if r["id"] in placed["placed"]]
+    assert len(cli) == len(editor)
+    for a, b in zip(cli, editor):
+        assert all(abs(x - y) <= 2 for x, y in zip(a, b)), (a, b)
+    # a font that is not installed is not passed on
+    assert web.place_settings({"font": "No Such Font", "uppercase": "yes"}) == {}

@@ -1240,7 +1240,10 @@ export const useStore = create<State>((set, get) => {
       if (!slot) return
       set({ busy: true, error: null })
       try {
-        const result = await api.placePage(slot.session, slot.regions, panels)
+        // The engine sizes the texts with the font they are drawn in: the page's own (a spec's), else the editor's.
+        const { page, settings } = get()
+        const look = { font: page.font ?? (typeof settings.font === 'string' ? settings.font : undefined), uppercase: Boolean(settings.uppercase) }
+        const result = await api.placePage(slot.session, slot.regions, panels, look)
         const moved = Object.keys(result.placed).length
         set((state) => {
           const held = state.slots.page

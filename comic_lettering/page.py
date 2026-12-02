@@ -1220,6 +1220,13 @@ def _rect_shape(box):
     return {"type": "polygon", "points": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]}
 
 
+def _area_text(text):
+    # type: (str) -> str
+    """A spec's text as an area of the editor holds it: "|" breaks become real line breaks, and a
+    size mark ("[6]") goes into the area's "text_size" instead (see spec_to_editor)."""
+    return _Line(text).stacked
+
+
 def spec_to_editor(spec_path, page_id=None):
     # type: (str, Optional[str]) -> Dict
     """One page of a spec file as the editor keeps a page: its paper, the layout tree, each
@@ -1264,7 +1271,8 @@ def spec_to_editor(spec_path, page_id=None):
                     template["tip"] = [round(v, 1) for v in mapping.point(tail[0], tail[1])]
                 elif tail in OFFSCREEN_SIDES:
                     template["tail"] = OFFSCREEN_SIDES[tail]
-                regions.append({"id": ident(), "kind": "text", "text": element["text"],
+                regions.append({"id": ident(), "kind": "text", "text": _area_text(element["text"]),
+                                "offscreen": tail if isinstance(tail, str) and tail in OFFSCREEN_SIDES else None,
                                 "fill": "dark" if options.get("theme") == "dark" else "light",
                                 "template": template, "shapes": [], "auto": True})
             elif kind == "card":
@@ -1273,10 +1281,13 @@ def spec_to_editor(spec_path, page_id=None):
                                 "shapes": [_rect_shape(_box_in(rect, 0.4, 0.4, step))]})
             else:
                 region_kind = {"caption": "narration", "voice": "voice", "sfx": "sfx"}[kind]
-                regions.append({"id": ident(), "kind": region_kind, "text": element["text"], "fill": "none", "auto": True,
+                regions.append({"id": ident(), "kind": region_kind, "text": _area_text(element["text"]), "fill": "none", "auto": True,
                                 "shapes": [_rect_shape(_box_in(rect, 0.4, 0.12, step))]})
             if element.get("anchor") and len(regions) > before:
                 regions[-1]["anchor"] = element["anchor"]  # the spec's hint where it goes, for the engine
+            size = _Line(element["text"]).size if kind != "card" else None
+            if size is not None and len(regions) > before:
+                regions[-1]["text_size"] = size  # a "[6]" size mark, for the engine
     name = os.path.splitext(os.path.basename(spec_path))[0]
     folder = os.path.basename(os.path.dirname(os.path.abspath(spec_path)))
     if folder.lower() in ("specs", "spec", "pages"):

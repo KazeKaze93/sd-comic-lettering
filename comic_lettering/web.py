@@ -19,7 +19,7 @@ from PIL import Image, PngImagePlugin
 
 from .core import PLACEMENTS, arrange, draw, has_alpha, upright
 from .fonts import font_names, list_fonts
-from .render import BUBBLE_SHAPES, BUBBLE_THEMES, EXTRAS, MOODS, PALETTES, TAILS, Style, symbol_tile
+from .render import BUBBLE_SHAPES, BUBBLE_THEMES, EXTRAS, MOODS, PALETTES, TAILS, Style, parse_color, symbol_tile
 from .render import SYMBOLS as MARK_SHAPES
 from . import page as pages
 
@@ -450,12 +450,16 @@ def compose_page_session(body):
         view = {key: fill.get(key) for key in ("cx", "cy", "zoom") if isinstance(fill.get(key), (int, float))}
         panels.append({"id": ident, "number": order.index(ident) + 1, "rect": rects[ident],
                        "image": source["image"] if source else None, "view": view})
-    image, laid = pages.compose_panels(size, panels, background, border, border_color)
+    # The art without frames is what the placement engine reads (as the command line does); the page gets its frames.
+    art, laid = pages.compose_panels(size, panels, background, 0, border_color)
+    image = art.copy()
+    for entry in laid:
+        pages._outline_panel(image, entry["rect"], border, parse_color(border_color, (0, 0, 0)))
     for entry in laid:
         source = sources.get(entry["id"])
         entry["source"] = source["id"] if source else None
         entry["name"] = (source["name"] or "image") if source else None
-    page_info = {"size": size, "panels": laid}
+    page_info = {"size": size, "panels": laid, "art": art}
     session = get_session(str(body.get("session") or ""))
     if session is None or "page" not in session:
         session = new_session(image, "page")
@@ -622,7 +626,8 @@ def _tail_of(region, rect):
     side of the panel a tip outside it lies past; None without a tip."""
     tip = (region.get("template") or {}).get("tip")
     if not (isinstance(tip, (list, tuple)) and len(tip) == 2):
-        return None
+        # a speaker outside the panel, as a spec said it
+        return region.get("offscreen") if region.get("offscreen") in pages.OFFSCREEN else None
     x, y = float(tip[0]), float(tip[1])
     if rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]:
         return [x, y]
@@ -642,7 +647,7 @@ def place_on_page(session, regions, wanted=None, settings=None):
     every area kept clear, is a place they keep off. wanted: panel ids, all panels when None.
     Returns {"placed": {region id: box}, "warnings": [...]}."""
     info = session.get("page") or {}
-    image = session["image"]
+    image = info.get("art") or session["image"]
     placed, warnings = {}, []
     for entry in info.get("panels", []):
         if wanted is not None and entry["id"] not in wanted:
@@ -660,6 +665,12 @@ def place_on_page(session, regions, wanted=None, settings=None):
         for region, box in inside:
             text = str(region.get("text") or "").strip()
             kind = region.get("kind")
+            if kind != "card":
+                # An area breaks its lines with real line breaks, the engine with "|".
+                text = "|".join(part.strip() for part in text.split("\n") if part.strip())
+                size = region.get("text_size")
+                if isinstance(size, (int, float)) and not isinstance(size, bool) and 0 < size <= 30:
+                    text = "[%g]%s" % (size, text)  # a spec's size mark, kept beside the area's text
             if region.get("auto") and text and kind in PLACED_KINDS and not region.get("follow"):
                 if kind == "text":
                     template = region.get("template") or {}
@@ -691,6 +702,18 @@ def _rect_has(rect, x, y):
     return rect[0] <= x < rect[2] and rect[1] <= y < rect[3]
 
 
+def place_settings(body):
+    """The look the placement engine sizes texts with, as the editor draws them: the page's
+    font (a spec's) or the editor's, and capitals or not."""
+    settings = {}
+    font = body.get("font")
+    if isinstance(font, str) and font in list_fonts():
+        settings["font"] = font
+    if isinstance(body.get("uppercase"), bool):
+        settings["uppercase"] = body["uppercase"]
+    return settings
+
+
 def answer_page_place(body):
     session = get_session(str(body.get("session") or ""))
     if session is None:
@@ -701,7 +724,7 @@ def answer_page_place(body):
     wanted = body.get("panels")
     wanted = [str(key) for key in wanted] if isinstance(wanted, list) else None
     try:
-        return 200, place_on_page(session, regions, wanted)
+        return 200, place_on_page(session, regions, wanted, place_settings(body))
     except Exception as error:
         return 500, {"error": "%s: %s" % (type(error).__name__, error)}
 
