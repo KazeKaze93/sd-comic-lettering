@@ -23,6 +23,7 @@ One repository, two hosts: an **extension for AUTOMATIC1111 / Forge / reForge** 
 - [Lettering every image automatically](#lettering-every-image-automatically)
 - [Keeping text off the characters](#keeping-text-off-the-characters)
 - [ComfyUI](#comfyui)
+- [Pages from several crops](#pages-from-several-crops)
 - [More settings](#more-settings)
 - [Fonts](#fonts)
 - [Limits](#limits)
@@ -411,6 +412,64 @@ What differs from the web UI family:
 | **Random seeds** | Hand placement and areas are kept as positions on the image: with a new seed the next image gets them in the same places. |
 | **Batches** | The editor shows the first image; the layout goes onto all of them. |
 | **`show_numbers`** | A node-only switch: draws each bubble's number instead of text, to see the reading order without opening the editor. |
+
+## Pages from several crops
+
+`python -m comic_lettering.page` builds a whole comic page from a text spec: the page is cut into rows and panels, each panel shows a crop of a source image, and each panel carries its texts: narration (`caption`), an off-screen speaker (`voice`), speech with a tail (`bubble`) and sound effects (`sfx`). All coordinates are pixels of the original source image, so a new layout keeps the crops, tails and protected areas where they were. Where each text goes, its size, font and shape are decided by the composer; the spec only hints.
+
+**Command line only, and experimental.** There is no tab for it in the WebUI and no ComfyUI node yet, and the spec format may still change.
+
+```
+# settings above the first PAGE are defaults for every page: one font for the whole book
+font: Londrina Solid
+size: 1600x2100
+margin: 40
+gutter: 30
+
+PAGE 1
+ROW h=720
+  PANEL 1
+ROW h=700
+  PANEL 2 w=1
+  PANEL 3 w=1
+
+--- PANEL 1 ---
+src: hero.png
+crop: 0,0,1344,637
+caption: THE GUILD HALL. 9 A.M.   @ top-left
+voice: Name and race?   @ bottom-left
+bubble: Mira.|Courier.   @ top-right   tail: 655,315
+keep: 450,150,900,450
+
+--- PANEL 2 ---
+src: hero.png
+crop: 230,800,800,1336
+bubble: Fast. Cheap.   @ bottom-center   tail: offscreen-up
+keep: 300,800,800,950
+
+--- PANEL 3 ---
+src: hero.png
+crop: 1012,1050,1344,1363
+bubble: All of it.   tail: offscreen-up   shape=burst
+```
+
+```
+python -m comic_lettering.page page.txt --list     # dry run: panels, crops, upscale, warnings
+python -m comic_lettering.page page.txt            # pages/page_01.png and pages/page.report.json beside the spec
+python -m comic_lettering.page page.txt --grid     # the same, plus debug pictures: numbered panels, keep zones, crops
+```
+
+| | |
+|---|---|
+| **The grid** | `ROW h=` gives a row its height, `PANEL w=` a panel its share of the row's width. `rows=2` lets a panel span down into the next row: a tall panel on the left with two stacked on its right is `ROW` / `PANEL 1 w=3 rows=2` / `PANEL 2 w=2`, then `ROW` / `PANEL 3 w=2`. The panels of a row next to a spanning one share what is left of its width. |
+| **Crops** | Fill their panel without stretching: if the shapes differ, the crop is trimmed evenly on two sides and the report says so. Upscaling is LANCZOS only; a panel enlarged more than 1.5 times gets a warning, since it looks soft. |
+| **Tails** | `tail: x,y` is a point of the source (a mouth): it is mapped through the crop, so it stays on the mouth when the crop changes. `tail: offscreen-up` (`-down`, `-left`, `-right`) is a speaker outside the panel: a short tail toward that edge. |
+| **`keep:`** | Areas of the source nothing may cover: faces, hands, a buckle. Texts shrink, then move; if one still cannot fit, it is drawn where it covers least. Every text, bubble or box, is checked against every keep zone, and the report names the panel, the text and the zone it covers. Text is never dropped. |
+| **Where texts go** | `@ top-left` and the other anchors are hints. Without one, texts follow reading order from the top left, and a calm area of the picture is preferred to a busy one. Texts stay inside their panel (`overlap` lets one cross its border) and apart from each other. |
+| **The look** | Narration is a pale yellow box in capitals, an off-screen speaker a pale blue rounded box in mixed case, speech a white bubble. `font:`, `caption_font:`, `voice_font:` and `sfx_font:` set the fonts, above the first PAGE for every page or under a PAGE for that page; `shape=`, `theme=dark`, `size=` and `font=` change one text. `|`, `*accent*` and `[N]` work as in the editor. Narration is in capitals and a voice as typed; `caption_uppercase:` and `voice_uppercase:` change that. |
+| **Letters** | A font without the letters a text needs (Londrina Solid has no Cyrillic) gives way to Comic Relief Bold, or to another bundled or installed font that has them all, and the report says which. Right-to-left scripts (Arabic, Hebrew) are not supported: their letters are drawn left to right and Arabic letters are not joined, with a warning. Letters no font here has are drawn as empty boxes, with a warning. |
+
+The specs of a book can share one folder: pages are named by their PAGE (`page_01.png`), reports by their spec (`page_01_intro.report.json`). The same pixels come out of the same spec and images every time. The full format, with every key, is in [docs/CORE.md](docs/CORE.md#page-composer).
 
 ## More settings
 

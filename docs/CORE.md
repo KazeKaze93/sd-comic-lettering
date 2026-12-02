@@ -329,3 +329,76 @@ python -m comic_lettering in.png out.png --text "Hi" --layout layout.json
 ```
 
 The command prints the scene's `info`, and its warnings once more on the error stream.
+
+## Page composer
+
+`comic_lettering/page.py` lays crops of source images out as the panels of a page and letters them. It draws with the core: `_drawn_bubble` and `_balloon_shape` for bubbles (any of `BUBBLE_SHAPES`, text laid out as a diamond), `render_block` for every letter, `_sfx_layer` for sound effects, `_Line` for `|` and `[N]`, `parse_text` for `*accent*`. What is its own: the spec, the grid, cover-fit crops, source-to-page mapping, tails to a point, the boxes of narration and off-screen speakers, and placement in a panel.
+
+```python
+from comic_lettering.page import compose_page, plan, parse_spec
+
+report = compose_page("page.txt", out_dir="pages")   # writes page_01.png ... and report.json, returns the report
+laid = plan("page.txt")                               # the same layout without drawing: crops, upscale, warnings
+spec = parse_spec(text, base_dir)                     # the spec as a dict; compose_page and plan take it too
+```
+
+### The spec
+
+One text file, read line by line. `#` starts a comment line; blank lines do not matter; keys are case-insensitive. A file may hold several pages. Page settings written above the first `PAGE` are defaults for every page of the file (a book-wide `font:`); a page's own setting wins. Nothing else may stand there.
+
+| Line | Meaning |
+|---|---|
+| `PAGE <id>` | Starts a page. Its output is `page_<id>.png` (a number is padded: `page_01.png`). |
+| `size: 1600x2100` | Page size in pixels. Required. |
+| `margin: 40`, `gutter: 30` | Space round the page and between rows and panels. Defaults 40 and 30. |
+| `border: 6`, `border_color: #000000`, `background: #ffffff` | Panel border width (0 for none) and color, page color. |
+| `font:`, `caption_font:`, `voice_font:`, `sfx_font:` | Fonts for bubbles, narration, off-screen speakers and sound effects, by display name (`list_fonts()`). Defaults: Comic Relief Bold, Comic Relief Bold, Comic Neue Bold, Bangers. |
+| `uppercase: yes`, `caption_uppercase: yes`, `voice_uppercase: no` | Capitals for bubbles, narration and off-screen voices; a voice is written as typed by default. |
+| `text_size: 55`, `box_size: 40` | Starting font size in pixels for bubbles and for boxes. Defaults: 2.6% and 1.9% of the page height. |
+| `ROW h=720` | A row of panels, its height in pixels. Without `h`, rows share what is left equally. Heights that do not add up to the page are scaled to fill it, with a warning. |
+| `PANEL <id> w=1 rows=1` | Inside a ROW: a panel, its share of the row's width (default 1), and how many rows it spans down (default 1). A panel with `rows=2` takes its x range in the next row too; that row's panels share what is left of the width. When a spanning panel stands in the middle of a row, the rows below it need one panel on each side of it. |
+| `--- PANEL <id> ---` | Starts the description of a panel. Every panel of the grid needs one, and every description a place in the grid. |
+| `src: hero.png` | The source image: an absolute path, or one beside the spec, or in the folder above it. |
+| `crop: x0,y0,x1,y1` | The part of the source the panel shows, in source pixels. |
+| `keep: x0,y0,x1,y1` | An area of the source no text may cover. Repeat the line, or separate several with `;`. |
+| `caption:`, `voice:`, `bubble:`, `sfx:` | A text of the panel (see below). Any number; their order is the reading order. |
+
+A text line is `kind: TEXT [@ anchor] [tail: target] [key=value ...] [overlap]`. The text ends where the first of these starts; to use `@` or `key=` inside it, put the text in double quotes. In the text, `|` breaks a line, `*word*` is bigger, `[N]` at the start sets the starting size to N% of the page height.
+
+| Part | Values |
+|---|---|
+| `@ anchor` | `top-left`, `top-center`, `top-right`, `center-left`, `center`, `center-right`, `bottom-left`, `bottom-center`, `bottom-right` (also `top`, `bottom`, `left`, `right`). A hint: the place closest to it that is clear wins. |
+| `tail:` | Bubbles only. `x,y`: a point of the source, mapped through the crop; the tail stops 0.3 font sizes short of it (`TAIL_GAP`). Outside the crop it still points there. `offscreen-up`, `-down`, `-left`, `-right`: the core's own short tail toward that edge, part of the bubble's shape. No `tail:`: no tail. |
+| `shape=` | Bubbles: one of `BUBBLE_SHAPES` except `none` (oval by default). |
+| `theme=dark` | A dark bubble or box with light letters. |
+| `size=` | Starting font size in pixels, 6..400. |
+| `font=` | A font for this text only; quote names with spaces: `font="Ink Free"`. |
+| `overlap` | The text may cross its panel's border. |
+
+A spec can also be a dict: `{"base_dir": folder, "pages": [{"id": "1", "size": [w, h], "rows": [{"height": 720, "panels": [{"id": "1", "weight": 1}]}], "panels": {"1": {"src": ..., "crop": [...], "keep": [[...]], "elements": [{"kind": "bubble", "text": ..., "anchor": "top-right", "tail": [655, 315], "options": {}, "overlap": false}]}}}]}`, the shape `parse_spec` returns.
+
+Errors in a spec raise `SpecError` with the line number (the CLI prints it and exits with 2, never a traceback; any other failure prints its kind and message and exits with 1): an unknown key, anchor, tail, shape or option, an empty crop, a crop wholly outside its image, a tail point outside its crop (use `offscreen-*` for a speaker outside the panel), a source that is missing or not an image, a font that is neither installed nor bundled, a panel smaller than `MIN_PANEL` (16 px), `rows=` that is not a whole number from 1 or reaches past the last row, a panel in the grid without a description or the other way round, a missing `size` or `src`. A spec with an error draws nothing.
+
+### Layout
+
+- **Grid.** Rows from top to bottom, panels from left to right; widths by `w`, rounded to whole pixels. A panel with `rows=N` runs from its row's top to the bottom of the Nth row and keeps its x range in the rows below (`_free_ranges`: what is left, a gutter away from it).
+- **Letters.** `_covering_font`: a font that lacks letters of a text (`missing_glyphs`, without the marks drawn as shapes and the markup) gives way to `DEFAULT_FONT`, then to the first font by name that has them all; the report says which. With none, the letters are empty boxes and the report says so. Right-to-left text gets a warning: Pillow without raqm draws it left to right, unjoined.
+- **Crops.** The crop is first cut to the image (warned), then trimmed evenly to the panel's shape (`fit_crop`; a trim above 1% of a side is warned), then resized with LANCZOS to the panel. Upscale = panel width / crop width; above `UPSCALE_WARN` (1.5) a warning.
+- **Mapping.** `Mapping(crop_used, rect).point(x, y)` turns source pixels into page pixels. Keep zones and tail points go through it.
+
+### Placement
+
+The texts of a panel are placed in their order. For each, every font size in `SHRINK` (100% down to 60% of the starting size) is laid out in every shape it may take (a box wrapped at each of `BOX_WIDTHS`, 50%, 36% and 27% of the panel width; a bubble wide or tall; a line broken by hand keeps its breaks), and for each of them every place on a grid inside the panel (`INSET` from the border) is scored:
+
+- **Forbidden**: covering a keep zone, the tail's own target, or another text (with `SPACING` between them), checked with the text's real shape, not its box.
+- **Cost**: how busy the picture is under it (calm is cheaper); the distance to its anchor, if any; reading order from the top left, if none; boxes are drawn to corners and edges; a bubble with a tail point is drawn to about its own height from the target, never onto it; an off-screen tail to its edge.
+
+The best place over all sizes and shapes wins, a smaller size costing `SHRINK_COST` for every share it lost and each narrower shape `VARIANT_COST`: a long narration in a narrow free strip wraps into more lines instead of shrinking. When no place is clear, of every size and shape the one that covers the least is drawn there (a pixel over another text weighs `TEXT_OVERLAP_COST`, 1000, pixels of a keep zone) and a warning names the panel. Bubbles are drawn with their tail in one shape and one outline; tails to a point are drawn on the panel, over the picture, and may cross a keep zone (that is where a mouth is).
+
+### Output
+
+The report is written beside the pages: `<spec name>.report.json` for a spec file (so the specs of a book share one `pages/` folder), `report.json` for a spec given as text or a dict. Its path is `report["report"]`. It holds: per page its panels (`rect`, `crop`, `crop_used`, `upscale`), per panel its texts (`box` on the page, `font`, `size`, `lines` as laid out, `anchor`, `keep_covered`, and for bubbles `shape`, `tail`, `tail_tip`), and all warnings, each starting with `page N panel M:`. `keep_covered` lists every keep zone a text covers, in source pixels, with the pixels covered: it is measured on the placed text's own shape for every kind (narration, voice, bubble, effect; a tail to a point is left out, it goes to a mouth on purpose), and each one is also a warning. `--grid` writes, besides the pages and the report, `page_NN_grid.png` (panels numbered with their upscale, keep zones in red, tail targets in blue) and `page_NN_<source>_crops.png` (each source with the crops asked for in yellow, the crops used in blue, keep zones in red).
+
+Seeds come from the texts (`zlib.crc32`), so the same spec and images give the same pixels. `tests/test_page_composer.py` covers the parser and its errors, the grid, crops, mapping, keep zones, panels and determinism.
+
+Not done yet: slanted or non-rectangular gutters, borderless panels, a tab in the WebUI, a ComfyUI node.
