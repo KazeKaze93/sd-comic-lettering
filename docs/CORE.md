@@ -352,6 +352,7 @@ One text file, read line by line. `#` starts a comment line; blank lines do not 
 | `size: 1600x2100` | Page size in pixels. Required. |
 | `margin: 40`, `gutter: 30` | Space round the page and between rows and panels. Defaults 40 and 30. |
 | `border: 6`, `border_color: #000000`, `background: #ffffff` | Panel border width (0 for none) and color, page color. |
+| `card_font:`, `card_value_font:` | Fonts of a card's header and labels (default: the page's `font:`) and of its values (default Patrick Hand). |
 | `font:`, `caption_font:`, `voice_font:`, `sfx_font:` | Fonts for bubbles, narration, off-screen speakers and sound effects, by display name (`list_fonts()`). Defaults: Comic Relief Bold, Comic Relief Bold, Comic Neue Bold, Bangers. |
 | `uppercase: yes`, `caption_uppercase: yes`, `voice_uppercase: no` | Capitals for bubbles, narration and off-screen voices; a voice is written as typed by default. |
 | `min_text_px: 30` | The smallest font size of any text. Default 30 px at a page width of 1600, scaled with the width (`MIN_TEXT`, `min_text()`). A text that does not fit clear above it is not shrunk further: it is drawn at the floor where it covers the least, and the report names the panel, the text and the clear space it would need. |
@@ -362,7 +363,8 @@ One text file, read line by line. `#` starts a comment line; blank lines do not 
 | `src: hero.png` | The source image: an absolute path, or one beside the spec, or in the folder above it. |
 | `crop: x0,y0,x1,y1` | The part of the source the panel shows, in source pixels. |
 | `keep: x0,y0,x1,y1` | An area of the source no text may cover. Repeat the line, or separate several with `;`. |
-| `caption:`, `voice:`, `bubble:`, `sfx:` | A text of the panel (see below). Any number; their order is the reading order. |
+| `caption:`, `voice:`, `bubble:`, `sfx:`, `card:` | A text of the panel (see below). Any number; their order is the reading order. |
+| `  LABEL: value` | Indented lines right after a `card:` line: the card's fields, in order. The value may be empty; a line without a colon is an error. The first line that is not indented ends the card. |
 
 A text line is `kind: TEXT [@ anchor] [tail: target] [key=value ...] [overlap]`. The text ends where the first of these starts; to use `@` or `key=` inside it, put the text in double quotes. In the text, `|` breaks a line, `*word*` is bigger, `[N]` at the start sets the starting size to N% of the page height.
 
@@ -383,6 +385,7 @@ Errors in a spec raise `SpecError` with the line number (the CLI prints it and e
 ### Layout
 
 - **Grid.** Rows from top to bottom, panels from left to right; widths by `w`, rounded to whole pixels. A panel with `rows=N` runs from its row's top to the bottom of the Nth row and keeps its x range in the rows below (`_free_ranges`: what is left, a gutter away from it).
+- **Cards.** `_card_sprite` lays a card out at each of `CARD_WIDTHS` (46%, 38%, 31%, 25% of the panel width): the label column as wide as its widest label, values wrapped in the rest (`_wrap`, `|` breaks by hand), the header at 1.3 times the size and values at 1.12. Colors: `CARD_PAPER`, `CARD_EDGE`, `CARD_LABEL`, `CARD_VALUE`, `CARD_RULE`. It is placed like a box (drawn to corners and edges), never below `min_text_px`. A card with no fields is an error; its report entry adds `fields` (label and value) and its `lines` are the header and `LABEL: value` as wrapped (` / ` between lines).
 - **Letters.** `_covering_font`: a font that lacks letters of a text (`missing_glyphs`, without the marks drawn as shapes and the markup) gives way to `DEFAULT_FONT`, then to the first font by name that has them all; the report says which. With none, the letters are empty boxes and the report says so. Right-to-left text gets a warning: Pillow without raqm draws it left to right, unjoined.
 - **Crops.** The crop is first cut to the image (warned), then trimmed evenly to the panel's shape (`fit_crop`; a trim above 1% of a side is warned), then resized with LANCZOS to the panel. Upscale = panel width / crop width; above `UPSCALE_WARN` (1.5) a warning.
 - **Mapping.** `Mapping(crop_used, rect).point(x, y)` turns source pixels into page pixels. Keep zones and tail points go through it.
