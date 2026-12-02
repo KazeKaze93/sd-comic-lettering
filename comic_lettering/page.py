@@ -30,7 +30,7 @@ from scipy import ndimage as ndi
 
 from .core import _Line, _balloon_shape, _drawn_bubble, _fill_look, _sfx_layer, voice as _voice_look
 from .core import SIZE_MARK
-from .fonts import DEFAULT_FONT, list_fonts, missing_glyphs
+from .fonts import DEFAULT_FONT, list_fonts, load_font, missing_glyphs
 from .render import (BUBBLE_SHAPES, SYMBOLS, Paint, Style, _solid, block_size, get_fonts, layout, parse_color, parse_text,
                      render_block)
 
@@ -60,7 +60,7 @@ TEXT_OVERLAP_COST = 1000  # in a forced place, a pixel over another text weighs 
 VARIANT_COST = 0.05   # a box narrower than the first, or a tall bubble, costs this much more per step
 SHRINK_COST = 3.0      # what a text shrunk to nothing would cost, against the cost of its place
 
-ELEMENT_KINDS = ("caption", "voice", "bubble", "sfx")
+ELEMENT_KINDS = ("caption", "voice", "bubble", "sfx", "card")
 ANCHORS = {
     "top-left": (0.0, 0.0), "top-center": (0.5, 0.0), "top-right": (1.0, 0.0),
     "center-left": (0.0, 0.5), "center": (0.5, 0.5), "center-right": (1.0, 0.5),
@@ -72,9 +72,9 @@ ANCHOR_ALIASES = {"top": "top-center", "bottom": "bottom-center", "left": "cente
 OFFSCREEN = {"offscreen-up": (0.0, -1.0), "offscreen-down": (0.0, 1.0),
              "offscreen-left": (-1.0, 0.0), "offscreen-right": (1.0, 0.0)}
 OFFSCREEN_TAILS = {"offscreen-up": "up", "offscreen-down": "down", "offscreen-left": "left", "offscreen-right": "right"}
-PAGE_KEYS = ("size", "margin", "gutter", "border", "border_color", "background", "font", "caption_font",
+PAGE_KEYS = ("card_font", "card_value_font", "size", "margin", "gutter", "border", "border_color", "background", "font", "caption_font",
              "voice_font", "sfx_font", "uppercase", "caption_uppercase", "voice_uppercase", "text_size", "box_size", "min_text_px")
-FONT_KEYS = ("font", "caption_font", "voice_font", "sfx_font")
+FONT_KEYS = ("font", "caption_font", "voice_font", "sfx_font", "card_font", "card_value_font")
 PANEL_KEYS = ("src", "crop", "keep") + ELEMENT_KINDS
 OPTION_KEYS = ("shape", "theme", "size", "font")
 THEMES = ("light", "dark")
@@ -87,6 +87,15 @@ INK = (12, 12, 12)
 PAPER = (252, 252, 250)
 NIGHT = (16, 16, 20)
 VOICE_FONT = "Comic Neue Bold"
+# An application form pinned on the art: printed labels, values filled in by hand.
+CARD_PAPER = (240, 228, 200)       # parchment
+CARD_EDGE = (98, 62, 34)           # the double border and the rules: brown ink
+CARD_LABEL = (74, 40, 22)          # printed labels and the header
+CARD_VALUE = (26, 38, 96)          # values in blue-black ink, as if written in
+CARD_RULE = (186, 158, 118)        # the faint line each field is written on
+CARD_VALUE_FONT = "Patrick Hand"   # bundled, a hand that fills in a form
+CARD_WIDTHS = (0.46, 0.38, 0.31, 0.25)  # of the panel width: the widths a card is laid out at
+_FIELD = re.compile(r"^([^:]+?)\s*:\s*(.*)$")
 
 
 class SpecError(ValueError):
@@ -160,8 +169,10 @@ def _element(kind, value, line):
         text, rest = value[:max(0, cut - 1)] if start else value, (" " + value)[cut:] if start else ""
     text = text.strip()
     if not text:
-        raise SpecError("line %d: %s has no text" % (line, kind))
+        raise SpecError("line %d: %s has no %s" % (line, kind, "header" if kind == "card" else "text"))
     element = {"kind": kind, "text": text, "anchor": None, "tail": None, "overlap": False, "options": {}}
+    if kind == "card":
+        element["fields"] = []
     position = 0
     rest = rest.rstrip()
     while position < len(rest):
@@ -206,10 +217,18 @@ def parse_spec(text, base_dir=""):
     page = None  # type: Optional[Dict]
     block = None  # type: Optional[Dict]
     row = None  # type: Optional[Dict]
+    card = None  # type: Optional[Dict]  # the card whose indented field lines may follow
     for number, raw in enumerate(text.splitlines(), 1):
         stripped = raw.strip()
         if not stripped or stripped.startswith("#"):
             continue
+        if card is not None and raw[:1] in (" ", "\t"):
+            field = _FIELD.match(stripped)
+            if not field:
+                raise SpecError("line %d: a line of a card is LABEL: value, got %r" % (number, stripped))
+            card["fields"].append({"label": field.group(1).strip(), "value": field.group(2).strip(), "line": number})
+            continue
+        card = None
         match = _PAGE.match(stripped)
         if match:
             page = {"id": match.group(1) or str(len(pages) + 1), "rows": [], "panels": {}, "line": number}
@@ -287,6 +306,8 @@ def parse_spec(text, base_dir=""):
             element = _element(key, value, number)
             element["line"] = number
             block["elements"].append(element)
+            if element["kind"] == "card":
+                card = element
     if not pages:
         raise SpecError("the spec has no PAGE")
     for page in pages:
@@ -345,6 +366,10 @@ def _check_page(page):
                 raise SpecError("line %d: panel %s has no src" % (block["line"], cell["id"]))
             if not block["crop"]:
                 raise SpecError("line %d: panel %s has no crop" % (block["line"], cell["id"]))
+            for element in block["elements"]:
+                if element["kind"] == "card" and not element.get("fields"):
+                    raise SpecError("line %d: the card %r has no fields: indented LABEL: value lines follow it"
+                                    % (element.get("line", block["line"]), element["text"]))
     for ident, block in page["panels"].items():
         if ident not in seen:
             raise SpecError("line %d: panel %s is described but is in no ROW" % (block["line"], ident))
@@ -366,6 +391,8 @@ def load_spec(spec):
                 block.setdefault("elements", [])
                 block.setdefault("line", 0)
                 for element in block["elements"]:
+                    if element.get("kind") == "card":
+                        element.setdefault("fields", [])
                     for key, default in (("anchor", None), ("tail", None), ("overlap", False), ("options", {})):
                         element.setdefault(key, default)
             _check_page(page)
@@ -801,6 +828,89 @@ def _bubble_sprite(element, page, panel_w, panel_h, size, variant=0):
     return sprite
 
 
+def _wrap(text, font, width):
+    # type: (str, object, float) -> List[str]
+    """Greedy word wrap by pixel width; "|" breaks a line by hand. A word longer than the width
+    stands on a line of its own."""
+    lines = []
+    for part in text.split("|"):
+        current = ""
+        for word in part.split():
+            trial = (current + " " + word).strip()
+            if current and font.getlength(trial) > width:
+                lines.append(current)
+                current = word
+            else:
+                current = trial
+        lines.append(current)
+    return lines
+
+
+def _card_sprite(element, page, panel_w, panel_h, size, variant=0):
+    # type: (Dict, Dict, int, int, int, int) -> Sprite
+    """An application form: a parchment card with a double brown border, a printed header over a
+    rule, and fields: printed labels in a column, values in blue-black ink as if written in by hand,
+    each on a faint line and wrapped inside the card."""
+    floor = min_text(page)
+    fields = element["fields"]
+    label_name = element["options"].get("font") or page.get("card_font") or page.get("font") or DEFAULT_FONT
+    value_name = page.get("card_value_font") or CARD_VALUE_FONT
+    label_name, notes = _covering_font(label_name, element["text"] + " " + " ".join(f["label"] for f in fields))
+    value_name, more = _covering_font(value_name, " ".join(f["value"] for f in fields))
+    notes = notes + more
+    target = panel_w * CARD_WIDTHS[variant]
+    while True:
+        label_font = load_font(label_name, size)
+        head_font = load_font(label_name, int(round(size * 1.3)))
+        value_font = load_font(value_name, int(round(size * 1.12)))
+        pad, gap = int(round(size * 0.75)), int(round(size * 0.45))
+        label_w = int(math.ceil(max(label_font.getlength(f["label"] + ":") for f in fields)))
+        value_w = max(size * 4.0, target - 2 * pad - label_w - gap)
+        rows = [(f, _wrap(f["value"], value_font, value_w) if f["value"] else [""]) for f in fields]
+        head_lines = _wrap(element["text"], head_font, label_w + gap + value_w)
+        widest = max([label_w + gap + max(value_font.getlength(t) for t in lines) for _, lines in rows]
+                     + [head_font.getlength(t) for t in head_lines])
+        head_a, head_d = head_font.getmetrics()
+        val_a, val_d = value_font.getmetrics()
+        lab_a, lab_d = label_font.getmetrics()
+        head_h = len(head_lines) * (head_a + head_d)
+        line_h = max(val_a + val_d, lab_a + lab_d) + int(round(size * 0.12))
+        body_h = sum(len(lines) * line_h + int(round(size * 0.35)) for _, lines in rows)
+        card_w = int(math.ceil(widest)) + 2 * pad
+        card_h = pad + head_h + int(round(size * 0.7)) + body_h + pad - int(round(size * 0.2))
+        if (card_w <= panel_w * 0.9 and card_h <= panel_h * 0.9) or size <= floor:
+            break
+        size = max(floor, int(size * 0.92))
+    layer = Image.new("RGBA", (card_w, card_h), (0, 0, 0, 0))
+    pen = ImageDraw.Draw(layer)
+    edge = max(2, int(round(size * 0.1)))
+    pen.rectangle((0, 0, card_w - 1, card_h - 1), fill=CARD_PAPER + (255,), outline=CARD_EDGE + (255,), width=edge)
+    inner = edge + max(2, int(round(size * 0.12)))
+    pen.rectangle((inner, inner, card_w - 1 - inner, card_h - 1 - inner), outline=CARD_EDGE + (255,),
+                  width=max(1, edge // 2))
+    y = pad
+    for text in head_lines:
+        pen.text((card_w / 2.0, y + head_a), text, font=head_font, fill=CARD_LABEL, anchor="ms")
+        y += head_a + head_d
+    rule_y = y + int(round(size * 0.3))
+    pen.line((pad, rule_y, card_w - pad, rule_y), fill=CARD_EDGE, width=max(1, edge // 2))
+    y = rule_y + int(round(size * 0.4))
+    base = max(lab_a, val_a)
+    for field, lines in rows:
+        pen.text((pad, y + base), field["label"] + ":", font=label_font, fill=CARD_LABEL, anchor="ls")
+        for index, text in enumerate(lines):
+            line_y = y + index * line_h + base
+            pen.line((pad + label_w + gap, line_y + max(2, int(size * 0.14)), card_w - pad, line_y + max(2, int(size * 0.14))),
+                     fill=CARD_RULE, width=1)
+            pen.text((pad + label_w + gap, line_y), text, font=value_font, fill=CARD_VALUE, anchor="ls")
+        y += len(lines) * line_h + int(round(size * 0.35))
+    mask = np.asarray(layer.getchannel("A")) > 0
+    shown = [element["text"]] + ["%s: %s" % (f["label"], " / ".join(lines)) for f, lines in rows]
+    sprite = Sprite("card", layer, mask, (card_w / 2.0, card_h / 2.0), size, label_name, shown)
+    sprite.notes = notes
+    return sprite
+
+
 def _sfx_sprite(element, page, panel_w, panel_h, size):
     # type: (Dict, Dict, int, int, int) -> Sprite
     floor = min_text(page)
@@ -830,6 +940,8 @@ def _variants(element):
     broken by hand keeps its breaks: one shape), an effect has one."""
     if element["kind"] == "sfx" or _Line(element["text"]).broken:
         return range(1)
+    if element["kind"] == "card":
+        return range(len(CARD_WIDTHS))
     return range(2) if element["kind"] == "bubble" else range(len(BOX_WIDTHS))
 
 
@@ -839,6 +951,8 @@ def _sprite(element, page, panel_w, panel_h, size, variant=0):
         return _bubble_sprite(element, page, panel_w, panel_h, size, variant)
     if element["kind"] == "sfx":
         return _sfx_sprite(element, page, panel_w, panel_h, size)
+    if element["kind"] == "card":
+        return _card_sprite(element, page, panel_w, panel_h, size, variant)
     return _box_sprite(element, page, panel_w, panel_h, size, variant)
 
 
@@ -941,7 +1055,7 @@ def _place(sprite, element, panel, keep, taken, energy, order, page_h):
     else:
         # reading order: the first text of a panel near its top left, the next ones after it
         cost = cost + 0.8 * (gy / panel_h + 0.5 * gx / panel_w) * (1.0 if order == 0 else 0.4)
-        if element["kind"] in ("caption", "voice"):
+        if element["kind"] in ("caption", "voice", "card"):
             corner = np.minimum(np.minimum(gx - w / 2.0, panel_w - gx - w / 2.0), np.minimum(gy - h / 2.0, panel_h - gy - h / 2.0))
             cost = cost + 1.2 * corner / diag
     tail = element.get("tail")
@@ -1129,6 +1243,8 @@ def _render_panel(page, panel, block, source, report):
                  "box": [rect[0] + at[0], rect[1] + at[1], rect[0] + at[0] + sprite.width, rect[1] + at[1] + sprite.height],
                  "font": sprite.font, "size": sprite.size, "lines": sprite.lines,
                  "keep_covered": [{"zone": zone, "px": pixels} for zone, pixels in covered], "warnings": notes}
+        if element["kind"] == "card":
+            entry["fields"] = [{"label": f["label"], "value": f["value"]} for f in element["fields"]]
         if element["kind"] == "bubble":
             entry["shape"] = sprite.body[3]
             entry["tail"] = element.get("tail")

@@ -543,3 +543,56 @@ def test_a_text_that_cannot_fit_above_the_floor_is_not_shrunk_and_says_what_spac
     message = [w for w in report["warnings"] if "does not fit above the smallest text size (40 px)" in w]
     assert message and message[0].startswith("page 1 panel 1:") and "A very long line" in message[0]
     assert "needs a clear space of" in message[0] and "px" in message[0]
+
+
+# ---------------------------------------------------------------- application cards
+
+CARD = """card: APPLICATION FORM No. 1   @ top-left
+  NAME: Mira
+  RACE: Human
+  AGE:
+  NOTES: Carries anything, anywhere. Asks no questions about the parcel."""
+
+
+def test_a_card_is_read_with_its_fields():
+    element = parse_spec(SINGLE % CARD)["pages"][0]["panels"]["1"]["elements"][0]
+    assert element["kind"] == "card" and element["text"] == "APPLICATION FORM No. 1" and element["anchor"] == "top-left"
+    assert [(f["label"], f["value"]) for f in element["fields"]] == [
+        ("NAME", "Mira"), ("RACE", "Human"), ("AGE", ""), ("NOTES", "Carries anything, anywhere. Asks no questions about the parcel.")]
+    assert [f["line"] for f in element["fields"]] == [11, 12, 13, 14]
+    # a setting after the card, not indented, is a setting again
+    after = parse_spec(SINGLE % (CARD + "\nkeep: 0,0,100,100"))["pages"][0]["panels"]["1"]
+    assert after["keep"] == [[0, 0, 100, 100]] and len(after["elements"][0]["fields"]) == 4
+
+
+@pytest.mark.parametrize("text, line, words", [
+    ("card:    @ top-left\n  NAME: Mira", 10, "card has no header"),
+    ("card: FORM\nkeep: 0,0,9,9", 10, "has no fields"),
+    ("card: FORM\n  NAME Mira", 11, "LABEL: value"),
+])
+def test_bad_cards_name_the_line(text, line, words):
+    with pytest.raises(SpecError, match="line %d: .*%s" % (line, words)):
+        parse_spec(SINGLE % text)
+
+
+def test_a_card_keeps_off_the_keep_zones_and_the_border_and_is_reported(folder):
+    report = _boxes_report(folder, SINGLE % (CARD + "\nkeep: 0,0,700,1344"))
+    panel = report["pages"][0]["panels"][0]
+    card = panel["elements"][0]
+    zone = Mapping(panel["crop_used"], panel["rect"]).box([0, 0, 700, 1344])
+    assert card["kind"] == "card" and card["keep_covered"] == [] and _overlap(card["box"], zone) == 0
+    rect = panel["rect"]
+    assert rect[0] < card["box"][0] and rect[1] < card["box"][1] and card["box"][2] < rect[2] and card["box"][3] < rect[3]
+    assert [f["label"] for f in card["fields"]] == ["NAME", "RACE", "AGE", "NOTES"]
+    floor = composer.min_text(parse_spec(SINGLE % "")["pages"][0])
+    assert card["size"] >= floor and card["lines"][0] == "APPLICATION FORM No. 1"
+    assert any("NOTES: " in line and " / " in line for line in card["lines"]), "a long value wraps inside the card"
+    assert not any("keep zone" in w for w in report["warnings"])
+
+
+def test_a_card_with_no_room_says_what_space_it_lacks(folder):
+    report = _boxes_report(folder, SINGLE % (CARD + "\nkeep: 0,0,1344,1344"))
+    card = report["pages"][0]["panels"][0]["elements"][0]
+    assert card["size"] >= composer.min_text(parse_spec(SINGLE % "")["pages"][0])
+    assert any("does not fit above the smallest text size" in w and "APPLICATION FORM" in w and "needs a clear space" in w
+               for w in report["warnings"])
