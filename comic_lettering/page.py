@@ -1057,12 +1057,12 @@ def _card_sprite(element, page, panel_w, panel_h, size, variant=0):
         head_font = load_font(label_name, int(round(size * 1.3)))
         value_font = load_font(value_name, int(round(size * 1.12)))
         pad, gap = int(round(size * 0.75)), int(round(size * 0.45))
-        label_w = int(math.ceil(max(label_font.getlength(f["label"] + ":") for f in fields)))
+        label_w = int(math.ceil(max([label_font.getlength(f["label"] + ":") for f in fields] or [0])))
         value_w = max(size * 4.0, target - 2 * pad - label_w - gap)
         rows = [(f, _wrap(f["value"], value_font, value_w) if f["value"] else [""]) for f in fields]
         head_lines = _wrap(element["text"], head_font, label_w + gap + value_w)
         widest = max([label_w + gap + max(value_font.getlength(t) for t in lines) for _, lines in rows]
-                     + [head_font.getlength(t) for t in head_lines])
+                     + [head_font.getlength(t) for t in head_lines] + [size * 4.0])
         head_a, head_d = head_font.getmetrics()
         val_a, val_d = value_font.getmetrics()
         lab_a, lab_d = label_font.getmetrics()
@@ -1171,6 +1171,83 @@ def _start_size(element, page):
     if element["kind"] == "sfx":
         return max(12, int(round(SFX_SIZE * height)))
     return max(10, int(round(page.get("box_size") or BOX_SIZE * height)))
+
+
+# ---------------------------------------------------------------- boxes drawn in the editor
+
+def card_parts(text):
+    # type: (str) -> Tuple[str, List[Dict]]
+    """A form typed in the editor: the first line is its header, each next line "LABEL: value"
+    (a line without a colon is a label with nothing written in)."""
+    lines = [line.strip() for line in (text or "").replace("\r", "").split("\n") if line.strip()]
+    fields = []
+    for line in lines[1:]:
+        label, colon, value = line.partition(":")
+        fields.append({"label": label.strip(), "value": value.strip() if colon else ""})
+    return (lines[0] if lines else ""), fields
+
+
+def _editor_page(box_h):
+    # type: (int) -> Dict
+    return {"size": [1, max(64, box_h)], "min_text_px": 6}
+
+
+def box_sprite(kind, text, box_w, box_h, size):
+    # type: (str, str, int, int, int) -> Sprite
+    """A voice box or a form drawn by the editor, at a font size, wrapped to a box of box_w."""
+    page = _editor_page(box_h)
+    if kind == "card":
+        header, fields = card_parts(text)
+        element = {"kind": "card", "text": header, "fields": fields, "options": {}}
+        return _card_sprite(element, page, box_w / CARD_WIDTHS[0], 1e6, size)
+    element = {"kind": "voice", "text": text or " ", "options": {}}
+    return _box_sprite(element, page, 2.0 * max(8.0, box_w - size), 1e6, size)
+
+
+def box_size(kind, text, box_w, box_h):
+    # type: (str, str, int, int) -> int
+    """The largest font size at which a voice box or a form fits a box (a search between the
+    smallest size and the box's height)."""
+    def fits(size):
+        sprite = box_sprite(kind, text, box_w, box_h, size)
+        return sprite.width <= box_w + 1 and sprite.height <= box_h + 1
+
+    low, high = 6, max(7, int(box_h))
+    if not fits(low):
+        return low
+    while high - low > 1:
+        middle = (low + high) // 2
+        if fits(middle):
+            low = middle
+        else:
+            high = middle
+    return low
+
+
+def place_panel(page_image, rect, elements, keep, settings=None, border=BORDER):
+    # type: (Image.Image, List[int], List[Dict], List[List[float]], Optional[Dict], int) -> Dict
+    """Run the placement engine on one panel of a page built in the editor, without drawing it.
+
+    elements: {"kind": "bubble" | "voice" | "card" | "sfx", "text", "tail" ([x, y] in page pixels,
+    "offscreen-up" and so on, or None), "fields" (a card), "options"}, in reading order. keep:
+    boxes in page pixels that nothing may cover. Returns {"elements": [{"box", "size", "tail_tip",
+    "warnings"}, ...] in the same order, "warnings"}, everything in page pixels."""
+    page = {"id": "editor", "size": [page_image.width, page_image.height], "line": 0}
+    page.update(settings or {})
+    for element in elements:
+        element.setdefault("options", {})
+        element.setdefault("anchor", None)
+        element.setdefault("overlap", False)
+        element.setdefault("tail", None)
+        if element["kind"] == "card":
+            element.setdefault("fields", [])
+    corners = [float(v) for v in rect]
+    panel = {"panel": "editor", "rect": list(rect), "crop_used": corners, "mapping": Mapping(corners, list(rect)),
+             "inset": border + max(2, int(INSET * page_image.height))}
+    entry = {"elements": [], "warnings": []}
+    _render_panel(page, panel, {"keep": [list(map(float, zone)) for zone in keep], "elements": elements},
+                  page_image, entry)
+    return entry
 
 
 # ---------------------------------------------------------------- placement

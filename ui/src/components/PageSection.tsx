@@ -278,7 +278,16 @@ export function PageSection() {
       {/* Above the picked panel's buttons, which come and go: the images stay where they are. */}
       <Images />
 
-      <div className="mt-1 text-[11px] uppercase tracking-wide text-cl-muted">{picked ? `Panel ${number}` : 'Panel'}</div>
+      <div className="flex items-center justify-between">
+        <div className="mt-1 text-[11px] uppercase tracking-wide text-cl-muted">{picked ? `Panel ${number}` : 'Panel'}</div>
+        <Button
+          variant="quiet"
+          onClick={() => void store.autoPlace()}
+          title="Place every bubble, voice box and card marked auto on the whole page. What you moved by hand stays."
+        >
+          Auto-place page
+        </Button>
+      </div>
       {!picked && <p className="text-[11px] leading-snug text-cl-muted">Click a panel on the page to pick it. Drag its image to move it, use the wheel to zoom, drag a gutter to resize.</p>}
       {picked && (
         <>
@@ -308,6 +317,23 @@ export function PageSection() {
               Remove image
             </Button>
           </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            <Button onClick={() => store.addAuto('bubble', picked)} title="A speech bubble in this panel; type its text, and it is placed automatically">
+              + Bubble
+            </Button>
+            <Button onClick={() => store.addAuto('voice', picked)} title="A box for a speaker outside the panel, placed automatically">
+              + Voice
+            </Button>
+            <Button onClick={() => store.addAuto('card', picked)} title="A form: a header, then LABEL: value lines; placed automatically">
+              + Card
+            </Button>
+          </div>
+          <Button
+            onClick={() => void store.autoPlace([picked])}
+            title="Place this panel's bubbles, voice boxes and cards marked auto again. What you moved by hand stays, and the rest keeps off it."
+          >
+            Auto-place this panel
+          </Button>
           <div className="grid grid-cols-2 gap-1.5">
             {embedded && (
               <Button

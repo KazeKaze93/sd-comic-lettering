@@ -14,7 +14,9 @@ const SOURCES: { value: Source; label: string }[] = [
 ]
 
 /** The keys that pick a tool, by their place on the keyboard: they work in any layout. */
-const TOOL_KEYS: Record<string, Tool> = { KeyV: 'off', KeyB: 'bubble', KeyP: 'brush', KeyE: 'eraser', KeyG: 'panels' }
+const TOOL_KEYS: Record<string, Tool> = { KeyV: 'off', KeyB: 'bubble', KeyP: 'brush', KeyE: 'eraser', KeyG: 'panels', KeyO: 'voice', KeyK: 'card' }
+/** The tools that work only on a comic page. */
+const PAGE_TOOLS: Tool[] = ['panels', 'voice', 'card']
 
 // Text entry keeps Escape for itself: the first Esc leaves the field (its onBlur applies the text), the next one closes the editor.
 const TEXT_INPUT_TYPES = new Set(['text', 'number', 'search', ''])
@@ -215,7 +217,7 @@ export default function App() {
         const hasImage = state.slots[state.source] !== null
         if (event.code in TOOL_KEYS) {
           if (!hasImage) return
-          if (TOOL_KEYS[event.code] === 'panels' && state.source !== 'page') return
+          if (PAGE_TOOLS.includes(TOOL_KEYS[event.code]) && state.source !== 'page') return
           event.preventDefault()
           state.setTool(TOOL_KEYS[event.code])
           return

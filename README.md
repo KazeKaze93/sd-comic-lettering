@@ -424,11 +424,14 @@ Pick **Comic page** in the source list at the top of the editor. The page starts
 | **Cut by hand** | With the **Panels** tool (G), click a panel, then *Split side by side*, *Split top and bottom* or *Join with next*. Drag a gutter to give one panel room from its neighbour; the panels always fill the page. |
 | **Images** | Page › Images keeps the images of the page: *Add files…* (several at once), *From the gallery* (every image of the last generation) and *Recent outputs* (the newest images of the folders the host saves into). A click puts one into the picked panel, then the next click fills the next empty panel; or drag one onto a panel. Several files dropped on a panel fill it and the empty panels after it. *Generated image* and *Upload…* fill the picked panel directly. |
 | **Crop** | Drag a panel's image to move it, use the wheel to zoom. The badge shows the upscale (panel pixels per source pixel); above 1.5x it turns yellow and says *soft*. |
+| **Text** | Bubbles, captions, effects and areas work on the page as on any image; each is drawn only inside the panel its middle is in (a bubble's body counts, not its tail). The caption field is placed inside one panel: the first, or the one it was dragged to. Click a bubble made with the Bubble tool and drag the dot at the end of its tail to the speaker's mouth; a double click on the dot gives the tail its side back. |
+| **Voice box and card** | Two more tools on a page: **Voice box** (O), a pale blue box for a speaker outside the panel, and **Card** (K), a form: its first line is the header, each next line `LABEL: value`. Drag out a box, type the text: it is drawn as large as the box allows. |
+| **Auto-place** | With a panel picked, *+ Bubble*, *+ Voice* and *+ Card* add text that the placement engine places as soon as it is typed (keep zones: whatever else is in the panel). *Auto-place this panel* and *Auto-place page* place them again. Moving or resizing one by hand makes it yours: the engine leaves it where it is and keeps off it. |
 | **Save** | Writes `outputs/comic-pages/<project>/page_NN.png` (project and number in Page), replacing a page of that number. *Debug files* adds the numbered grid, the crops on each source and `page_NN.report.json` in a `_debug` folder. |
 
 Panels are numbered as a reader reads them: by their top edge, then left to right. *Join with next* takes in the panel next to it, or the whole part next to it when that is cut further. Ctrl+Z and Ctrl+Shift+Z take back and redo layout, crop and image changes along with the lettering.
 
-The page is kept in the browser: closing the editor or reloading the page opens it again. After a restart of the host, images from the outputs folders come back; uploaded and generated ones are gone from memory, and their panels say so.
+The page is kept in the browser, with what is lettered on it: closing the editor or reloading the page opens it again. After a restart of the host, images from the outputs folders come back; uploaded and generated ones are gone from memory, and their panels say so.
 
 ## Pages from several crops
 

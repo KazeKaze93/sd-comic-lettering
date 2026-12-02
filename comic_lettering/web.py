@@ -277,10 +277,10 @@ def make_style(s):
     return style
 
 
-def make_scene(image, text, caption, numbers, s, sfx="", pins=None, regions=None):
+def make_scene(image, text, caption, numbers, s, sfx="", pins=None, regions=None, panels=None):
     return arrange(image, text, caption=caption, spill=s["spill"], placement=s["placement"],
                    style=make_style(s), erase=s["erase"], white_threshold=s["white_threshold"],
-                   numbers=numbers, sfx=sfx, pins=pins, regions=regions)
+                   numbers=numbers, sfx=sfx, pins=pins, regions=regions, panels=panels)
 
 
 def describe(info):
@@ -359,7 +359,9 @@ def render_session(session, text, caption, sfx, numbers, settings, pins=None, re
     # Renders of one image take turns, in the order they came. Side by side, a slow older one
     # that finished last would put its picture over the newer one's, under the newer one's version.
     with session["rendering"]:
-        scene = make_scene(session["image"], text or "", caption or "", bool(numbers), s, sfx or "", pins, regions)
+        # A comic page: everything stays inside its panel, in the panels' reading order.
+        panels = [entry["rect"] for entry in session["page"]["panels"]] if session.get("page") else None
+        scene = make_scene(session["image"], text or "", caption or "", bool(numbers), s, sfx or "", pins, regions, panels)
         result = draw(session["image"], scene)
         with _lock:
             session["result"] = None if scene.get("empty") else result
@@ -599,6 +601,107 @@ def answer_page_open(body, folders):
         return 400, {"error": "Could not read %s: %s" % (os.path.basename(path), error)}
     session = new_session(image, os.path.basename(path), tray=True)
     return 200, {"session": session["id"], "width": image.width, "height": image.height, "path": path}
+
+
+def _region_box(region):
+    """The box around a region's shapes as the page sends them (a template bubble's body without
+    its tail), or None."""
+    body = (region.get("template") or {}).get("box") if isinstance(region.get("template"), dict) else None
+    if isinstance(body, list) and len(body) == 4 and all(isinstance(v, (int, float)) for v in body):
+        return [float(v) for v in body]
+    points = [point for shape in region.get("shapes") or [] if isinstance(shape, dict) and shape.get("type") != "erase"
+              for point in shape.get("points") or [] if isinstance(point, (list, tuple)) and len(point) == 2]
+    if not points:
+        return None
+    xs, ys = [float(p[0]) for p in points], [float(p[1]) for p in points]
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def _tail_of(region, rect):
+    """Where a bubble's tail points for the placement engine: its tip inside the panel, or the
+    side of the panel a tip outside it lies past; None without a tip."""
+    tip = (region.get("template") or {}).get("tip")
+    if not (isinstance(tip, (list, tuple)) and len(tip) == 2):
+        return None
+    x, y = float(tip[0]), float(tip[1])
+    if rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]:
+        return [x, y]
+    past = {"offscreen-left": rect[0] - x, "offscreen-right": x - rect[2], "offscreen-up": rect[1] - y,
+            "offscreen-down": y - rect[3]}
+    return max(past, key=past.get)
+
+
+PLACED_KINDS = ("text", "voice", "card", "sfx")
+
+
+def place_on_page(session, regions, wanted=None, settings=None):
+    """Run the page composer's placement engine on panels of a page built in the editor.
+
+    regions: the page's areas as the editor keeps them. Those marked "auto" with a text are
+    placed (bubbles, voice boxes, forms, sound effects); every other area of the panel, and
+    every area kept clear, is a place they keep off. wanted: panel ids, all panels when None.
+    Returns {"placed": {region id: box}, "warnings": [...]}."""
+    info = session.get("page") or {}
+    image = session["image"]
+    placed, warnings = {}, []
+    for entry in info.get("panels", []):
+        if wanted is not None and entry["id"] not in wanted:
+            continue
+        rect = entry["rect"]
+        inside = []
+        for region in regions:
+            box = _region_box(region) if isinstance(region, dict) else None
+            if box is None:
+                continue
+            cx, cy = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
+            if _rect_has(rect, cx, cy):
+                inside.append((region, box))
+        elements, movers, keep = [], [], []
+        for region, box in inside:
+            text = str(region.get("text") or "").strip()
+            kind = region.get("kind")
+            if region.get("auto") and text and kind in PLACED_KINDS and not region.get("follow"):
+                if kind == "text":
+                    template = region.get("template") or {}
+                    shape = template.get("shape") if template.get("shape") in BUBBLE_SHAPES else "oval"
+                    options = {"shape": shape}
+                    if region.get("fill") in ("dark", "black"):
+                        options["theme"] = "dark"
+                    elements.append({"kind": "bubble", "text": text, "tail": _tail_of(region, rect), "options": options})
+                elif kind == "card":
+                    header, fields = pages.card_parts(text)
+                    elements.append({"kind": "card", "text": header, "fields": fields, "options": {}})
+                else:
+                    elements.append({"kind": kind, "text": text, "options": {}})
+                movers.append(region)
+            elif kind not in ("censor", "tone", "lines", "frame"):
+                keep.append(box)
+        if not elements:
+            continue
+        result = pages.place_panel(image, rect, elements, keep, settings)
+        for region, done in zip(movers, result["elements"]):
+            placed[str(region.get("id"))] = [float(v) for v in done["box"]]
+        warnings += ["panel %s: %s" % (entry.get("number", entry["id"]), note) for note in result["warnings"]]
+    return {"placed": placed, "warnings": list(dict.fromkeys(warnings))}
+
+
+def _rect_has(rect, x, y):
+    return rect[0] <= x < rect[2] and rect[1] <= y < rect[3]
+
+
+def answer_page_place(body):
+    session = get_session(str(body.get("session") or ""))
+    if session is None:
+        return 404, {"error": GONE}
+    if "page" not in session:
+        return 400, {"error": "This image is not a page."}
+    regions = body.get("regions") if isinstance(body.get("regions"), list) else []
+    wanted = body.get("panels")
+    wanted = [str(key) for key in wanted] if isinstance(wanted, list) else None
+    try:
+        return 200, place_on_page(session, regions, wanted)
+    except Exception as error:
+        return 500, {"error": "%s: %s" % (type(error).__name__, error)}
 
 
 def answer_page_compose(body):
@@ -856,6 +959,10 @@ def register(app, saver=None, outputs=None, folders=None):
     async def page_compose(request: Request):
         return reply(await run_in_threadpool(answer_page_compose, await request.json()))
 
+    @app.post("/comic_lettering/page/place")
+    async def page_place(request: Request):
+        return reply(await run_in_threadpool(answer_page_place, await request.json()))
+
     @app.post("/comic_lettering/page/export")
     async def page_export(request: Request):
         return reply(await run_in_threadpool(answer_page_export, await request.json(), outputs))
@@ -975,6 +1082,10 @@ def register_aiohttp(routes, saver=None, outputs=None, folders=None):
     @routes.post("/comic_lettering/page/compose")
     async def page_compose(request):
         return reply(await threaded(answer_page_compose, await body_of(request)))
+
+    @routes.post("/comic_lettering/page/place")
+    async def page_place(request):
+        return reply(await threaded(answer_page_place, await body_of(request)))
 
     @routes.post("/comic_lettering/page/export")
     async def page_export(request):

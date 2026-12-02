@@ -66,6 +66,10 @@ export const api = {
       keep: page.tray.map((image) => image.session),
     }),
 
+  /** Run the placement engine on panels of the page (all of them without `panels`): new boxes of the areas marked auto. */
+  placePage: (session: string, regions: Region[], panels?: string[]) =>
+    post<{ placed: Record<string, [number, number, number, number]>; warnings: string[] }>('/page/place', { session, regions, panels }),
+
   /** The newest images of the host's outputs folder. */
   recentOutputs: () => fetch(`${BASE}/page/recent`).then((response) => unwrap<{ images: RecentImage[] }>(response)),
   outputThumbUrl: (path: string) => `${BASE}/page/thumb?path=${encodeURIComponent(path)}`,

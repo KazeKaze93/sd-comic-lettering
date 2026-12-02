@@ -48,7 +48,7 @@ export type Shape =
   /** Rubs out what the shapes before it painted. */
   | { type: 'erase'; points: [number, number][]; width: number }
 
-export type RegionKind = 'text' | 'sfx' | 'keepout' | 'censor' | 'mark' | 'tone' | 'lines' | 'frame'
+export type RegionKind = 'text' | 'sfx' | 'keepout' | 'censor' | 'mark' | 'tone' | 'lines' | 'frame' | 'voice' | 'card'
 
 /** How a censor area covers the art. */
 export type CensorLook = 'bar' | 'white' | 'mosaic' | 'blur' | 'ghost'
@@ -78,9 +78,11 @@ export interface Region {
   look?: RegionLook
   /** Mark, tone, lines and frame areas: '#rrggbb', or none for white (a mark) or black. */
   color?: string
+  /** On a comic page: placed by the placement engine, which may move it again. Moved or sized by hand, it is not. */
+  auto?: boolean
 }
 
-export type Tool = 'off' | 'bubble' | 'brush' | 'eraser' | 'panels'
+export type Tool = 'off' | 'bubble' | 'brush' | 'eraser' | 'panels' | 'voice' | 'card'
 
 export type BubbleShape = 'oval' | 'box' | 'cloud' | 'burst' | 'thought' | 'wavy' | 'jagged' | 'drip' | 'torn' | 'message' | 'soft' | 'label'
 export type BubbleTail = 'none' | 'down-left' | 'down' | 'down-right' | 'left' | 'right' | 'up-left' | 'up' | 'up-right'
@@ -93,6 +95,8 @@ export interface BubbleTemplate {
   box: [number, number, number, number]
   /** How far it is turned about its middle, in degrees, clockwise. */
   angle?: number
+  /** Where the tail points, in image pixels (a mouth): the tail runs there instead of to `tail`'s side. */
+  tip?: [number, number]
 }
 
 /** What was set by hand for one item; the server decides whatever is left out. */

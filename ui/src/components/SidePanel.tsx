@@ -154,6 +154,8 @@ const TOOL_HINTS: Record<Tool, string> = {
   brush: 'Paint where it goes: the words, a mark, or a cover. A field opens beside it for the text or the mark.',
   eraser: 'Rub out what was painted.',
   panels: 'The panels tool works on the page: pick the arrow or a drawing tool for areas.',
+  voice: 'Drag out a box for a speaker outside the panel; type what they say.',
+  card: 'Drag out a form; type its header, then one LABEL: value per line.',
 }
 
 /** The areas drawn by hand. The picked one shows its settings (its text is typed on the image);

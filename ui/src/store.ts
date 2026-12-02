@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { api, type NewSession } from './api'
 import { tellHost, type NodeState } from './bridge'
-import { boxOf, bubbleShapes, turned } from './geometry'
+import { boxOf, bubbleShapes, turned, type Box } from './geometry'
 import { applyTemplate, layoutRects, mergePanel, readingOrder, settledView, splitPanel } from './pageLayout'
 import { firstLook, LOOKS } from './regionKinds'
 import type { BubbleTemplate, HostImage, LayoutNode, Options, PageDoc, PageImage, PanelFill, PanelInfo, RecentImage, Pin, Region, RegionKind, RegionLook, SectionId, Settings, Shape, Slot, Source, Tool } from './types'
@@ -131,7 +131,27 @@ interface State {
   mergePanel: (id: string) => void
   /** Write the lettered page into the host's outputs/comic-pages/<project>/page_NN.png. */
   exportPage: () => Promise<void>
+  /** Put a voice box or a form into a box drawn on the image and open the field for its text. */
+  addBox: (kind: 'voice' | 'card', box: Box) => void
+  /** A bubble, voice box or form in a panel of the page, for the placement engine to place once it has its text. */
+  addAuto: (kind: 'bubble' | 'voice' | 'card', panel: string) => void
+  /** Point a template bubble's tail at a place (a mouth); null for its side again. */
+  setTip: (id: string, tip: [number, number] | null) => void
+  /** Run the placement engine on panels of the page (every panel without ids): it moves the areas marked auto. */
+  autoPlace: (panels?: string[]) => Promise<void>
+  /** The panel of the page an area is in, by the middle of its box. */
+  panelOf: (region: Region) => string | null
 }
+
+/** The outline of a box, as the shape of a voice box or a form. */
+function boxShape(box: Box): Shape {
+  const [x0, y0, x1, y1] = box
+  const round = (value: number) => Math.round(value * 10) / 10
+  return { type: 'polygon', points: [[round(x0), round(y0)], [round(x1), round(y0)], [round(x1), round(y1)], [round(x0), round(y1)]] }
+}
+
+/** Placeholder texts of new areas, so the engine has something to size until the real text is typed. */
+const CARD_EXAMPLE = 'APPLICATION FORM\nName: \nRace: '
 
 /** A new page: the size of a printed comic page, two panels one above the other. */
 const NEW_PAGE: PageDoc = {
@@ -151,13 +171,18 @@ const NEW_PAGE: PageDoc = {
 const PAGE_KEY = 'comic-lettering:page'
 const MAX_TRAY = 32
 
+/** What was lettered on the page when it was left: put back on the page the first time it is built again. */
+let savedLettering: { pins: Slot['pins']; regions: Region[] } | null = null
+
 /** The page as it was left, when the editor's window was opened again (a reload of the browser or of the host's UI). */
 function savedPage(): PageDoc {
   try {
     const raw = window.localStorage.getItem(PAGE_KEY)
     if (!raw) return NEW_PAGE
-    const saved = JSON.parse(raw) as Partial<PageDoc>
+    const saved = JSON.parse(raw) as Partial<PageDoc> & { lettering?: typeof savedLettering }
     if (!saved || !saved.layout || !Array.isArray(saved.size)) return NEW_PAGE
+    if (saved.lettering && Array.isArray(saved.lettering.regions)) savedLettering = saved.lettering
+    delete saved.lettering
     return { ...NEW_PAGE, ...saved, tray: Array.isArray(saved.tray) ? saved.tray : [] }
   } catch {
     return NEW_PAGE
@@ -370,7 +395,12 @@ export const useStore = create<State>((set, get) => {
       }
       set((state) => {
         const slot = state.slots.page
-        const base = slot && slot.session === result.session ? slot : slotOf(result)
+        let base = slot && slot.session === result.session ? slot : slotOf(result)
+        if (base !== slot && savedLettering) {
+          // The page built for the first time since the window opened: what was lettered on it comes back.
+          base = { ...base, pins: savedLettering.pins ?? {}, regions: savedLettering.regions }
+          savedLettering = null
+        }
         const panels: Record<string, PanelFill> = {}
         for (const [id, fill] of Object.entries(state.page.panels)) {
           // An image the server no longer has and that cannot be opened again: the panel is empty now, and says so.
@@ -682,6 +712,8 @@ export const useStore = create<State>((set, get) => {
       const region = slot?.regions.find((candidate) => candidate.id === id)
       if (!region || !region.template) return
       const template = { ...region.template, ...change }
+      // A side picked for the tail: it no longer points at a place.
+      if (change.tail) delete template.tip
       // What was painted or rubbed out on the bubble stays: only its own outline is drawn again.
       get().changeRegion(id, { template, shapes: [...bubbleShapes(template), ...extraShapes(region)] })
     },
@@ -694,9 +726,17 @@ export const useStore = create<State>((set, get) => {
         points.map(([x, y]) => [Math.round((x + dx) * 10) / 10, Math.round((y + dy) * 10) / 10] as [number, number])
       set({ nudge: null })
       const box = region.template?.box
+      const template: BubbleTemplate | undefined =
+        region.template && box ? { ...region.template, box: [box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy] } : undefined
+      // Moved by hand: the placement engine leaves it where it is from now on. A tail to a point
+      // keeps pointing there: the bubble's outline is drawn again around its new place.
       get().changeRegion(id, {
-        shapes: region.shapes.map((shape) => ({ ...shape, points: moved(shape.points) })),
-        template: region.template && box ? { ...region.template, box: [box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy] } : undefined,
+        auto: false,
+        shapes:
+          template?.tip
+            ? [...bubbleShapes(template), ...extraShapes(region).map((shape) => ({ ...shape, points: moved(shape.points) }))]
+            : region.shapes.map((shape) => ({ ...shape, points: moved(shape.points) })),
+        template,
       })
     },
 
@@ -710,7 +750,7 @@ export const useStore = create<State>((set, get) => {
       let rotation = (region.rotation ?? 0) - turn
       while (rotation > 180) rotation -= 360
       while (rotation < -180) rotation += 360
-      const change: Partial<Region> = turn ? { rotation: Math.round(rotation * 2) / 2 } : {}
+      const change: Partial<Region> = turn ? { rotation: Math.round(rotation * 2) / 2, auto: false } : { auto: false }
       if (region.template) {
         const [x0, y0, x1, y1] = region.template.box
         const cx = (x0 + x1) / 2
@@ -1106,6 +1146,92 @@ export const useStore = create<State>((set, get) => {
       if (done.removed.length > 1) set({ status: `Joined: ${done.removed.length} panels next to it were taken in. Ctrl+Z brings them back.`, warning: false })
     },
 
+    addBox: (kind, box) => {
+      const state = get()
+      const slot = state.slots[state.source]
+      if (!slot) return
+      regionCount += 1
+      const id = `a${Date.now().toString(36)}${regionCount}`
+      const region: Region = { id, kind, shapes: [boxShape(box)], text: '', fill: 'none' }
+      set({ region: id, slots: { ...state.slots, [state.source]: { ...slot, regions: [...slot.regions, region] } } })
+      void get().render()
+    },
+
+    addAuto: (kind, panel) => {
+      const state = get()
+      const slot = state.slots.page
+      const rect = layoutRects(state.page).rects[panel]
+      if (!slot || !rect) return
+      regionCount += 1
+      const id = `a${Date.now().toString(36)}${regionCount}`
+      // A box in the middle of the panel until the engine places it: it tells which panel the area is in.
+      const [x0, y0, x1, y1] = rect
+      const w = (x1 - x0) * (kind === 'card' ? 0.42 : 0.36)
+      const h = (y1 - y0) * (kind === 'card' ? 0.4 : 0.2)
+      const box: Box = [(x0 + x1 - w) / 2, (y0 + y1 - h) / 2, (x0 + x1 + w) / 2, (y0 + y1 + h) / 2]
+      let region: Region
+      if (kind === 'bubble') {
+        const template: BubbleTemplate = { shape: state.stamp.shape, tail: state.stamp.tail === 'none' ? 'down' : state.stamp.tail, box }
+        region = { id, kind: 'text', shapes: bubbleShapes(template), text: '', fill: state.stamp.fill, template, auto: true }
+      } else {
+        region = { id, kind, shapes: [boxShape(box)], text: kind === 'card' ? CARD_EXAMPLE : '', fill: 'none', auto: true }
+      }
+      set({ region: id, tool: 'off', slots: { ...state.slots, page: { ...slot, regions: [...slot.regions, region] } } })
+      void get().render()
+    },
+
+    setTip: (id, tip) => {
+      const slot = get().slots[get().source]
+      const region = slot?.regions.find((candidate) => candidate.id === id)
+      if (!region || !region.template) return
+      const template: BubbleTemplate = { ...region.template, tip: tip ?? undefined }
+      if (!tip) delete template.tip
+      get().changeRegion(id, { template, shapes: [...bubbleShapes(template), ...extraShapes(region)] })
+    },
+
+    panelOf: (region) => {
+      // A bubble by its body, not its tail: a tail may reach into the next panel.
+      const box = region.template ? region.template.box : boxOf(region.shapes)
+      const { page } = get()
+      if (!box) return null
+      const x = (box[0] + box[2]) / 2
+      const y = (box[1] + box[3]) / 2
+      const rects = layoutRects(page).rects
+      return Object.keys(rects).find((id) => rects[id][0] <= x && x < rects[id][2] && rects[id][1] <= y && y < rects[id][3]) ?? null
+    },
+
+    autoPlace: async (panels) => {
+      const slot = get().slots.page
+      if (!slot) return
+      set({ busy: true, error: null })
+      try {
+        const result = await api.placePage(slot.session, slot.regions, panels)
+        const moved = Object.keys(result.placed).length
+        set((state) => {
+          const held = state.slots.page
+          if (!held) return { busy: false }
+          const regions = held.regions.map((region) => {
+            const box = result.placed[region.id]
+            if (!box || !region.auto) return region
+            if (region.template) {
+              const template = { ...region.template, box }
+              return { ...region, template, shapes: [...bubbleShapes(template), ...extraShapes(region)] }
+            }
+            return { ...region, shapes: [boxShape(box)] }
+          })
+          return { busy: false, slots: { ...state.slots, page: { ...held, regions } } }
+        })
+        await get().render()
+        const notes = result.warnings.length ? ` · ${result.warnings.join(' · ')}` : ''
+        set({
+          status: moved ? `Placed ${moved} ${moved === 1 ? 'text' : 'texts'} automatically${notes}` : 'Nothing to place: add a bubble, voice box or card with text first, or one moved by hand stays where it is.',
+          warning: result.warnings.length > 0,
+        })
+      } catch (error) {
+        fail(error)
+      }
+    },
+
     exportPage: async () => {
       const slot = get().slots.page
       if (!slot) return
@@ -1126,11 +1252,15 @@ export const useStore = create<State>((set, get) => {
 // host's UI opens it again. Images of the outputs folder come back; uploaded ones only while the server keeps them.
 let pageTimer: ReturnType<typeof setTimeout> | undefined
 useStore.subscribe((state, before) => {
-  if (state.page === before.page) return
+  const lettered = state.slots.page
+  const was = before.slots.page
+  if (state.page === before.page && lettered?.regions === was?.regions && lettered?.pins === was?.pins) return
   clearTimeout(pageTimer)
   pageTimer = setTimeout(() => {
     try {
-      window.localStorage.setItem(PAGE_KEY, JSON.stringify(useStore.getState().page))
+      const now = useStore.getState()
+      const lettering = now.slots.page ? { pins: now.slots.page.pins, regions: now.slots.page.regions } : savedLettering
+      window.localStorage.setItem(PAGE_KEY, JSON.stringify({ ...now.page, lettering }))
     } catch {
       // storage full or switched off: the page lives as long as the window
     }

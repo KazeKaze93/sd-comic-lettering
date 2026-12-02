@@ -33,6 +33,32 @@ const TOOLS: { value: Tool; name: string; key: string; does: string; icon: React
     icon: <path d="M8 2.2c3.4 0 6 2.1 6 4.7s-2.6 4.700-6 4.700c-.6 0-1.200-.1-1.800-.2L3.300 13.800l.8-2.900C2.800 10 2 8.500 2 6.900c0-2.600 2.600-4.700 6-4.700z" />,
   },
   {
+    value: 'voice',
+    name: 'Voice box',
+    key: 'O',
+    does: 'drag out a box for a speaker outside the panel',
+    page: true,
+    icon: (
+      <>
+        <rect x="2" y="4" width="12" height="8" rx="3" />
+        <path d="M5 8h6" />
+      </>
+    ),
+  },
+  {
+    value: 'card',
+    name: 'Card',
+    key: 'K',
+    does: 'drag out a form: a header, then LABEL: value lines',
+    page: true,
+    icon: (
+      <>
+        <rect x="3" y="2" width="10" height="12" />
+        <path d="M5 5h6M5 8h2M8.5 8H11M5 11h2M8.5 11H11" />
+      </>
+    ),
+  },
+  {
     value: 'brush',
     name: 'Brush',
     key: 'P',

@@ -261,3 +261,134 @@ def test_an_output_opens_as_a_tray_image_and_nothing_outside_the_folders_does(tm
     assert max(Image.open(io.BytesIO(thumb)).size) <= web.THUMB
     assert web.output_thumb([str(folder)], str(outside)) is None
     assert Image.open(io.BytesIO(web.session_thumb(session))).format == "JPEG"
+
+
+# ---------------------------------------------------------------- text on a page
+
+from comic_lettering import Style, arrange, draw  # noqa: E402
+
+PANELS = [[20, 20, 780, 480], [20, 510, 380, 980], [410, 510, 780, 980]]
+
+
+def blue_page():
+    image = Image.new("RGB", (800, 1000), (255, 255, 255))
+    for rect in PANELS:
+        image.paste((120, 160, 200), tuple(rect))
+    return image
+
+
+def box_region(ident, kind, box, text, **extra):
+    x0, y0, x1, y1 = box
+    region = {"id": ident, "kind": kind, "text": text, "fill": "none",
+              "shapes": [{"type": "polygon", "points": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]}]}
+    region.update(extra)
+    return region
+
+
+def test_text_on_a_page_stays_inside_its_panel():
+    page = blue_page()
+    # a bubble whose body is in panel 1 but reaches across the gutter into panel 3
+    bubble = box_region("b", "text", (300, 340, 560, 600), "Across the gutter", fill="light")
+    scene = arrange(page, "", style=Style(), regions=[bubble], panels=PANELS)
+    out = draw(page, scene)
+    assert out.getpixel((450, 495)) == (255, 255, 255)        # the gutter stays paper
+    assert out.getpixel((450, 600)) == (120, 160, 200)        # panel 3 below is untouched
+    assert out.getpixel((420, 470)) != (120, 160, 200)        # panel 1 has the bubble
+    # without panels the same bubble paints over the gutter, as before
+    plain = draw(page, arrange(page, "", style=Style(), regions=[bubble]))
+    assert plain.getpixel((450, 495)) != (255, 255, 255)
+
+
+def test_a_template_bubble_belongs_to_the_panel_of_its_body():
+    page = blue_page()
+    # body in panel 2, a long tail polygon reaching up into panel 1
+    bubble = box_region("b", "text", (60, 700, 300, 860), "Hi", fill="light",
+                        template={"shape": "oval", "tail": "up", "box": [60, 700, 300, 860]})
+    bubble["shapes"].append({"type": "polygon", "points": [[150, 700], [170, 300], [190, 700]]})
+    out = draw(page, arrange(page, "", style=Style(), regions=[bubble], panels=PANELS))
+    assert out.getpixel((170, 780)) != (120, 160, 200)    # the body is drawn
+    assert out.getpixel((170, 420)) == (120, 160, 200)    # the tail stops at panel 2's edge
+
+
+def test_the_caption_is_placed_inside_a_panel():
+    page = blue_page()
+    for placement in ("top-right", "auto", "bottom-left"):
+        box = arrange(page, "", caption="TUESDAY, 4 P.M.", placement=placement, style=Style(), panels=PANELS)["items"][0]["box"]
+        middle = ((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0)
+        assert 20 <= middle[0] <= 780 and 20 <= middle[1] <= 480, (placement, box)
+    # the size is a share of the page's height, as on a whole image
+    on_page = arrange(page, "", caption="TUESDAY", placement="top-left", style=Style(), panels=PANELS)["items"][0]["size"]
+    whole = arrange(page, "", caption="TUESDAY", placement="top-left", style=Style())["items"][0]["size"]
+    assert abs(on_page - whole) <= 2, (on_page, whole)
+    pinned = arrange(page, "", caption="LATER", style=Style(), panels=PANELS, pins={"caption": {"cx": 600, "cy": 700}})
+    assert (pinned["items"][0]["cx"], pinned["items"][0]["cy"]) == (600.0, 700.0)
+
+
+def test_effects_keep_off_the_gutters():
+    page = blue_page()
+    scene = arrange(page, "", sfx="BOOM\nTHUD\nCRASH", style=Style(), panels=PANELS)
+    for item in scene["items"]:
+        x0, y0 = item["x"], item["y"]
+        x1, y1 = x0 + item["nominal"][0], y0 + item["nominal"][1]
+        assert any(r[0] <= x0 and r[1] <= y0 and x1 <= r[2] and y1 <= r[3] for r in PANELS), (x0, y0, x1, y1)
+
+
+def test_voice_and_card_regions_fill_their_boxes():
+    page = blue_page()
+    voice = box_region("v", "voice", (40, 40, 400, 140), "Name and race?")
+    card = box_region("c", "card", (430, 530, 770, 900), "GUILD FORM\nName: Vyra\nClass: Ranger")
+    scene = arrange(page, "", style=Style(), regions=[voice, card], panels=PANELS)
+    boxes = [item for item in scene["items"] if item["kind"] == "box"]
+    assert [item["box_kind"] for item in boxes] == ["voice", "card"]
+    for item, (x0, y0, x1, y1) in zip(boxes, ((40, 40, 400, 140), (430, 530, 770, 900))):
+        sprite = pages.box_sprite(item["box_kind"], item["text"], item["width"], item["height"], item["size"])
+        assert sprite.width <= x1 - x0 + 2 and sprite.height <= y1 - y0 + 2
+        # as large as fits: one step larger does not
+        bigger = pages.box_sprite(item["box_kind"], item["text"], item["width"], item["height"], item["size"] + 1)
+        assert bigger.width > x1 - x0 + 1 or bigger.height > y1 - y0 + 1
+    out = draw(page, scene)
+    assert pages.VOICE_FILL in [out.getpixel((x, 90)) for x in range(40, 400, 4)]
+
+
+def test_card_text_is_a_header_and_fields():
+    assert pages.card_parts("FORM\nName: Vyra\nNotes\n  \nAge:   ") == (
+        "FORM", [{"label": "Name", "value": "Vyra"}, {"label": "Notes", "value": ""}, {"label": "Age", "value": ""}])
+    assert pages.card_parts("") == ("", [])
+    assert pages.box_sprite("card", "JUST A HEADER", 300, 120, 20).width <= 300
+
+
+def test_auto_place_moves_only_auto_areas_inside_their_panel():
+    art = upload((90, 120, 160), (800, 1000))
+    layout = {"split": "rows", "sizes": [1, 1], "children": [{"panel": "1"}, {"panel": "2"}]}
+    status, made = web.answer_page_compose({"page": {"size": [800, 1000], "layout": layout,
+                                                     "panels": {"1": {"session": art}, "2": {"session": art}}}})
+    assert status == 200
+    top, bottom = [entry["rect"] for entry in made["panels"]]
+    manual = box_region("m", "voice", (top[0] + 20, top[1] + 20, top[0] + 300, top[1] + 100), "Placed by hand")
+    bubble = box_region("b", "text", (300, 200, 400, 260), "Placed by the engine, please", fill="light", auto=True,
+                        template={"shape": "oval", "tail": "down", "box": [300, 200, 400, 260], "tip": [400, 400]})
+    card = box_region("c", "card", (100, 700, 300, 800), "FORM\nName: X", auto=True)
+    empty = box_region("e", "voice", (500, 700, 600, 760), "", auto=True)
+    regions = [manual, bubble, card, empty]
+    status, result = web.answer_page_place({"session": made["session"], "regions": regions})
+    assert status == 200, result
+    assert set(result["placed"]) == {"b", "c"}  # not the one placed by hand, not the empty one
+    for ident, rect in (("b", top), ("c", bottom)):
+        x0, y0, x1, y1 = result["placed"][ident]
+        assert rect[0] <= x0 and rect[1] <= y0 and x1 <= rect[2] and y1 <= rect[3], (ident, result["placed"][ident], rect)
+    # the bubble keeps off the voice box placed by hand
+    bx0, by0, bx1, by1 = result["placed"]["b"]
+    assert bx1 <= top[0] + 20 or bx0 >= top[0] + 300 or by1 <= top[1] + 20 or by0 >= top[1] + 100
+    # only the panel asked for
+    status, result = web.answer_page_place({"session": made["session"], "regions": regions, "panels": ["2"]})
+    assert set(result["placed"]) == {"c"}
+
+
+def test_a_tip_outside_the_panel_is_an_offscreen_speaker():
+    rect = [0, 0, 100, 100]
+    tail = lambda tip: web._tail_of({"template": {"tip": tip}}, rect)
+    assert tail([50, 50]) == [50.0, 50.0]
+    assert tail([50, -30]) == "offscreen-up"
+    assert tail([180, 90]) == "offscreen-right"
+    assert tail([50, 140]) == "offscreen-down"
+    assert web._tail_of({"template": {}}, rect) is None
