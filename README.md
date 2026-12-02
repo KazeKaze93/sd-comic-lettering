@@ -23,6 +23,7 @@ One repository, two hosts: an **extension for AUTOMATIC1111 / Forge / reForge** 
 - [Lettering every image automatically](#lettering-every-image-automatically)
 - [Keeping text off the characters](#keeping-text-off-the-characters)
 - [ComfyUI](#comfyui)
+- [Comic pages in the editor](#comic-pages-in-the-editor)
 - [Pages from several crops](#pages-from-several-crops)
 - [More settings](#more-settings)
 - [Fonts](#fonts)
@@ -44,6 +45,7 @@ One repository, two hosts: an **extension for AUTOMATIC1111 / Forge / reForge** 
 | **Hand placement** | Drag, resize and turn captions, effects and your own areas on the image. |
 | **A look per kind of text** | Font, color preset, mood and decoration, separately for bubbles, captions and effects. |
 | **Automatic mode** | Letter every image during generation, with no clicks at all. |
+| **Comic pages** | Lay several images out as the panels of a page, crop each, letter the page with tails pointing at the speakers, and save it. See [Comic pages in the editor](#comic-pages-in-the-editor). |
 
 ## Requirements
 
@@ -416,6 +418,8 @@ What differs from the web UI family:
 ## Comic pages in the editor
 
 Pick **Comic page** in the source list at the top of the editor. The page starts at 1600 × 2100 with two panels; the single-image modes are not changed by it.
+
+![A comic page of four generated images: a narration box, a voice from outside the panel, bubbles with tails to the speaker's mouth and a sound effect](docs/images/comic-page.jpg)
 
 | What | How |
 |---|---|
