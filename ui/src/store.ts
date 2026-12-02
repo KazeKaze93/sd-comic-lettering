@@ -452,6 +452,8 @@ export const useStore = create<State>((set, get) => {
   const openPage = async (opened: OpenedPage, place: boolean) => {
     const now = get()
     const doc: PageDoc = { ...NEW_PAGE, ...opened.page, tray: withTray(now.page.tray, opened.tray), debug: now.page.debug } as PageDoc
+    // A font this editor does not have would draw nothing different: the editor's own is used then.
+    if (!doc.font || !now.options?.fonts.includes(doc.font)) delete doc.font
     // Areas from a spec come without outlines: a bubble's is its template's.
     const regions = opened.lettering.regions.map((region) =>
       region.template && !region.shapes.length ? { ...region, shapes: bubbleShapes(region.template) } : region,
@@ -946,7 +948,9 @@ export const useStore = create<State>((set, get) => {
       rendering = true
       set({ busy: true, error: null })
       try {
-        const result = await api.render(slot.session, text, caption, sfx, settings, slot.pins, slot.regions)
+        // A page may bring a font of its own for its bubbles; it is used for that page only and never saved as a setting.
+        const font = source === 'page' ? state.page.font : undefined
+        const result = await api.render(slot.session, text, caption, sfx, font ? { ...settings, font } : settings, slot.pins, slot.regions)
         set((now) => {
           const held = now.slots[source]
           if (!held || held.session !== slot.session) return { busy: false }
@@ -1275,11 +1279,8 @@ export const useStore = create<State>((set, get) => {
     openSpec: async (path, page) => {
       set({ busy: true, error: null })
       try {
-        const opened = await api.importSpec(path, page)
-        // The spec's font is the bubbles' font, when this editor has it.
-        const font = opened.page.font
-        if (font && get().options?.fonts.includes(font)) get().setSetting('font', font, false)
-        await openPage(opened, true)
+        // The spec's font comes with the page (see openPage): the editor's own settings stay as they are.
+        await openPage(await api.importSpec(path, page), true)
       } catch (error) {
         fail(error)
       }

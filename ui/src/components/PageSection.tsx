@@ -357,6 +357,16 @@ export function PageSection() {
           </span>
         </label>
       </div>
+      {page.font && (
+        <div className="flex items-center justify-between gap-2 text-[11px] text-cl-muted">
+          <span className="truncate" title="This page's bubbles use the font its spec names; the editor's own font is not changed">
+            Bubble font on this page: <span className="text-cl-text">{page.font}</span>
+          </span>
+          <Button variant="quiet" onClick={() => store.changePage({ font: undefined })} title="Use the font set in Bubbles on this page too">
+            Use the editor's
+          </Button>
+        </div>
+      )}
       {paper('margin', 'Margin', 200)}
       {paper('gutter', 'Gutter', 120)}
       {paper('border', 'Panel border', 20)}

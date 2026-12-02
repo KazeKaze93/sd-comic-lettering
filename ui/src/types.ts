@@ -161,6 +161,8 @@ export interface PageDoc {
   debug: boolean
   /** Images put aside for the page, to put into its panels. */
   tray: PageImage[]
+  /** The bubbles' font on this page only (a spec's font): the editor's own font is left as it is. */
+  font?: string
 }
 
 /** A page opened from a file: saved by the editor, or a page of a spec. */

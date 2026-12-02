@@ -804,7 +804,7 @@ def save_edit(root, project, number, doc, lettering):
             image.save(path, "PNG")
         panels[str(ident)] = {"source": "sources/" + name, "name": str(fill.get("name") or source["name"] or "image"),
                               "cx": fill.get("cx"), "cy": fill.get("cy"), "zoom": fill.get("zoom")}
-    keep = dict((key, doc.get(key)) for key in ("size", "margin", "gutter", "border", "background", "layout"))
+    keep = dict((key, doc.get(key)) for key in ("size", "margin", "gutter", "border", "background", "layout", "font"))
     keep.update({"panels": panels, "project": doc.get("project"), "number": number})
     lettering = lettering if isinstance(lettering, dict) else {}
     data = {"version": 1, "page": keep,

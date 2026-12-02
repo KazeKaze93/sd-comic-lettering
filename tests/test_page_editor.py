@@ -516,7 +516,8 @@ def test_a_saved_page_opens_again_with_its_images_and_lettering(tmp_path):
     art = upload((10, 160, 90), (300, 400), name="hero.png")
     layout = {"split": "cols", "sizes": [1, 1], "children": [{"panel": "1"}, {"panel": "2"}]}
     doc = {"size": [800, 1000], "margin": 40, "gutter": 30, "border": 6, "background": "#ffffff", "layout": layout,
-           "panels": {"1": {"session": art, "name": "hero.png", "zoom": 1.5, "cx": 150, "cy": 200}}, "project": "My book"}
+           "panels": {"1": {"session": art, "name": "hero.png", "zoom": 1.5, "cx": 150, "cy": 200}}, "project": "My book",
+           "font": "Bangers"}
     _, made = web.answer_page_compose({"page": doc})
     lettering = {"pins": {"caption": {"cx": 100, "cy": 100}}, "regions": [box_region("v", "voice", (60, 60, 300, 140), "Hi")]}
     status, out = web.answer_page_export({"session": made["session"], "project": "My book", "number": 2, "doc": doc,
@@ -532,6 +533,7 @@ def test_a_saved_page_opens_again_with_its_images_and_lettering(tmp_path):
     assert (fill["width"], fill["height"], fill["zoom"], fill["cx"]) == (300, 400, 1.5, 150)
     assert web.get_session(fill["session"])["image"].getpixel((5, 5)) == (10, 160, 90)
     assert opened["lettering"] == lettering and opened["page"]["layout"] == layout
+    assert opened["page"]["font"] == "Bangers"  # the page's own bubble font comes back with it
     assert web.answer_page_load({"project": "My_book", "number": 9}, str(tmp_path))[0] == 404
 
 
