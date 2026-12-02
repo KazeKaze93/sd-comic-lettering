@@ -580,7 +580,8 @@ Your own `.ttf` / `.otf` files go into `fonts/`: they are listed first and are g
 - **Fixed positions avoid nothing.** A caption set to `top` or a corner goes there whatever is underneath.
 - **Sound effects.** A place is chosen for an estimated box, so a very wide font can make two effects touch.
 - **No emoji font.** Only the 37 marks are drawn; any other emoji shows as the font's missing-character box.
-- **One page at a time.** This is a lettering tool for single images, not a page layout tool: it does not make panels.
+- **Panels are cut by straight lines.** A comic page is split into rows and columns, each of which can be split again. Slanted or overlapping panels, a panel inside another, and grids that no straight cut runs across can be neither made nor imported from a spec.
+- **One page at a time.** The editor holds one comic page; a longer comic is several pages, each saved with its own number.
 
 ## Troubleshooting
 
