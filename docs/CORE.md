@@ -354,6 +354,7 @@ One text file, read line by line. `#` starts a comment line; blank lines do not 
 | `border: 6`, `border_color: #000000`, `background: #ffffff` | Panel border width (0 for none) and color, page color. |
 | `font:`, `caption_font:`, `voice_font:`, `sfx_font:` | Fonts for bubbles, narration, off-screen speakers and sound effects, by display name (`list_fonts()`). Defaults: Comic Relief Bold, Comic Relief Bold, Comic Neue Bold, Bangers. |
 | `uppercase: yes`, `caption_uppercase: yes`, `voice_uppercase: no` | Capitals for bubbles, narration and off-screen voices; a voice is written as typed by default. |
+| `min_text_px: 30` | The smallest font size of any text. Default 30 px at a page width of 1600, scaled with the width (`MIN_TEXT`, `min_text()`). A text that does not fit clear above it is not shrunk further: it is drawn at the floor where it covers the least, and the report names the panel, the text and the clear space it would need. |
 | `text_size: 55`, `box_size: 40` | Starting font size in pixels for bubbles and for boxes. Defaults: 2.6% and 1.9% of the page height. |
 | `ROW h=720` | A row of panels, its height in pixels. Without `h`, rows share what is left equally. Heights that do not add up to the page are scaled to fill it, with a warning. |
 | `PANEL <id> w=1 rows=1` | Inside a ROW: a panel, its share of the row's width (default 1), and how many rows it spans down (default 1). A panel with `rows=2` takes its x range in the next row too; that row's panels share what is left of the width. When a spanning panel stands in the middle of a row, the rows below it need one panel on each side of it. |
@@ -388,7 +389,7 @@ Errors in a spec raise `SpecError` with the line number (the CLI prints it and e
 
 ### Placement
 
-The texts of a panel are placed in their order. For each, every font size in `SHRINK` (100% down to 60% of the starting size) is laid out in every shape it may take (a box wrapped at each of `BOX_WIDTHS`, 50%, 36% and 27% of the panel width; a bubble wide or tall; a line broken by hand keeps its breaks), and for each of them every place on a grid inside the panel (`INSET` from the border) is scored:
+The texts of a panel are placed in their order. For each, every font size in `SHRINK` (100% down to 60% of the starting size, never below `min_text_px`) is laid out in every shape it may take (a box wrapped at each of `BOX_WIDTHS`, 50%, 36% and 27% of the panel width; a bubble wide or tall; a line broken by hand keeps its breaks), and for each of them every place on a grid inside the panel (`INSET` from the border) is scored:
 
 - **Forbidden**: covering a keep zone, the tail's own target, or another text (with `SPACING` between them), checked with the text's real shape, not its box.
 - **Cost**: how busy the picture is under it (calm is cheaper); the distance to its anchor, if any; reading order from the top left, if none; boxes are drawn to corners and edges; a bubble with a tail point is drawn to about its own height from the target, never onto it; an off-screen tail to its edge.
