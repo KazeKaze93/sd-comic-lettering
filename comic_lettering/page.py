@@ -58,6 +58,12 @@ SEARCH_LIMIT = 4000    # candidate places checked exactly, best first
 BOX_WIDTHS = (0.5, 0.36, 0.27)  # of the panel width: the widths a narration or voice box is wrapped at
 TEXT_OVERLAP_COST = 1000  # in a forced place, a pixel over another text weighs this many over a keep zone
 VARIANT_COST = 0.05   # a box narrower than the first, or a tall bubble, costs this much more per step
+TAIL_COST = 2.5        # a tail as long as the panel's shorter side costs this; text a fifth smaller costs SHRINK_COST * 0.2
+TAIL_LIMIT = 0.35      # of the panel's shorter side: a longer tail is tried last and warned
+LONG_TAIL_COST = 6.0   # what a place with a tail past TAIL_LIMIT costs on top
+BUBBLE_GROW = 1.6      # a bubble with a tail to a point may grow to this many times its starting size
+BUBBLE_ANCHOR = 2.0    # how much a bubble with a tail to a point is drawn to its anchor (other texts: 8)
+BUBBLE_CALM = 0.35     # how much a bubble minds busy art under it (hats, hair, background); other texts: 1
 SHRINK_COST = 3.0      # what a text shrunk to nothing would cost, against the cost of its place
 
 ELEMENT_KINDS = ("caption", "voice", "bubble", "sfx", "card")
@@ -1049,26 +1055,30 @@ def _place(sprite, element, panel, keep, taken, energy, order, page_h, order_top
     calm = calm / max(1e-6, float(energy.mean()) * 2.0)
     gx, gy = np.meshgrid(xs + w / 2.0, ys + h / 2.0)
     diag = math.hypot(panel_w, panel_h)
-    cost = 1.0 * np.minimum(calm, 3.0)
+    tail = element.get("tail")
+    pointed = isinstance(tail, list)
+    cost = (BUBBLE_CALM if pointed else 1.0) * np.minimum(calm, 3.0)
     anchor = element.get("anchor")
     if anchor:
         fx, fy = ANCHORS[anchor]
         ax = lo_x + fx * (hi_x - lo_x) + w / 2.0
         ay = lo_y + fy * (hi_y - lo_y) + h / 2.0
-        cost = cost + 8.0 * np.hypot(gx - ax, gy - ay) / diag
+        cost = cost + (BUBBLE_ANCHOR if pointed else 8.0) * np.hypot(gx - ax, gy - ay) / diag
     else:
         # reading order: the first text of a panel near its top left, the next ones after it
         cost = cost + 0.8 * (gy / panel_h + 0.5 * gx / panel_w) * (1.0 if order == 0 else 0.4)
         if element["kind"] in ("caption", "voice", "card"):
             corner = np.minimum(np.minimum(gx - w / 2.0, panel_w - gx - w / 2.0), np.minimum(gy - h / 2.0, panel_h - gy - h / 2.0))
             cost = cost + 1.2 * corner / diag
-    tail = element.get("tail")
-    if isinstance(tail, list):
+    if pointed:
         tx, ty = panel["mapping"].point(tail[0], tail[1])
         tx, ty = tx - rect[0], ty - rect[1]
-        # near the speaker, but with room for a tail: ideal is about a bubble's height away
+        # a short tail: the gap from the bubble's box to the speaker, against the panel's shorter side;
+        # past TAIL_LIMIT a place is tried only when nothing nearer is clear
         gap = np.hypot(np.maximum(np.abs(gx - tx) - w / 2.0, 0), np.maximum(np.abs(gy - ty) - h / 2.0, 0))
-        cost = cost + 2.5 * np.abs(gap - 0.6 * h) / diag
+        short = float(min(panel_w, panel_h))
+        cost = cost + TAIL_COST * gap / short
+        cost = cost + np.where(gap > TAIL_LIMIT * short, LONG_TAIL_COST, 0.0)
         cost = cost + np.where((np.abs(gx - tx) < w / 2.0) & (np.abs(gy - ty) < h / 2.0), 50.0, 0.0)
     elif isinstance(tail, str):
         dx, dy = OFFSCREEN[tail]
@@ -1198,7 +1208,13 @@ def _render_panel(page, panel, block, source, report):
         best = None
         # every size is tried: a smaller text where it was asked for can beat a larger one far off;
         # none is smaller than the floor
-        sizes = sorted(set(max(floor, int(round(start * factor))) for factor in SHRINK), reverse=True)
+        top = start
+        if element["kind"] == "bubble" and isinstance(element.get("tail"), list) and "size" not in element["options"] \
+                and _Line(element["text"]).size is None:
+            # dialogue with a speaker in the panel: as large as fits near the speaker
+            top = int(round(start * BUBBLE_GROW))
+        sizes = sorted(set([max(floor, int(round(top * factor))) for factor in (1.0, 0.88, 0.76)]
+                           + [max(floor, int(round(start * factor))) for factor in SHRINK]), reverse=True)
         trials = []
         for size in sizes:
             for variant in _variants(element):
@@ -1212,7 +1228,7 @@ def _render_panel(page, panel, block, source, report):
                 spot = _place(trial, element, panel, keep, taken, energy, order, page["size"][1], wanted)
                 if spot:
                     variant = _variant_of(trial, trials, element)
-                    score = spot[2] + SHRINK_COST * (1.0 - trial.size / float(start)) + VARIANT_COST * variant
+                    score = spot[2] + SHRINK_COST * (1.0 - trial.size / float(top)) + VARIANT_COST * variant
                     if best is None or score < best[0]:
                         best = (score, trial, spot)
             if best:
@@ -1233,7 +1249,7 @@ def _render_panel(page, panel, block, source, report):
             notes.append("%r does not fit above the smallest text size (%d px): it needs a clear space of %dx%d px, and "
                          "the best place still has %d px of it taken by keep zones or other texts (%s); drawn at %d px"
                          % (element["text"], floor, sprite.width, sprite.height, blocked, what, sprite.size))
-        if sprite.size < start * 0.95:
+        if sprite.size < min(start, top) * 0.95:
             notes.append("%r shrunk from %d px to %d px to fit" % (element["text"], start, sprite.size))
         if order_top is not None and y + sprite.height / 2.0 < order_top:
             earlier = [e["text"] for e, top in zip(block["elements"][:order], tops) if y + sprite.height / 2.0 < top]
@@ -1249,12 +1265,29 @@ def _render_panel(page, panel, block, source, report):
             center = (rect[0] + x + sprite.center[0], rect[1] + y + sprite.center[1])
             page_tip = _tail_tip(element, mapping, rect, center)
             tip = (page_tip[0] - rect[0], page_tip[1] - rect[1])
+        tail_px = None
+        if tip is not None:
+            tx, ty = mapping.point(*element["tail"])
+            tail_px = _tail_length(sprite, (x, y), (tx - rect[0], ty - rect[1]))
+            limit = TAIL_LIMIT * min(panel_w, panel_h)
+            if tail_px > limit:
+                # how near a bubble could come at all: the free pixel nearest the target, outside keep zones
+                free = np.zeros_like(keep)
+                inset = panel["inset"]
+                free[inset:panel_h - inset, inset:panel_w - inset] = True
+                free &= ~keep
+                tyi = int(min(max(ty - rect[1], 0), panel_h - 1))
+                txi = int(min(max(tx - rect[0], 0), panel_w - 1))
+                nearest = int(round(float(ndi.distance_transform_edt(~free)[tyi, txi]))) if free.any() else 0
+                notes.append("the tail of %r is %d px long, more than %d px (%d%% of the panel's shorter side); the keep "
+                             "zones leave no free pixel nearer its speaker than %d px" % (
+                                 element["text"], tail_px, limit, int(TAIL_LIMIT * 100), nearest))
         covered = _keep_covered(sprite, (x, y), zones)
         for zone, pixels in covered:
             notes.append("%s %r covers %d px of keep zone %s" % (element["kind"], element["text"], pixels, _short(zone)))
-        placed.append((element, sprite, (x, y), tip, notes, covered))
+        placed.append((element, sprite, (x, y), tip, notes, covered, tail_px))
     # draw in reading order; tails are drawn with their bubbles
-    for element, sprite, at, tip, notes, covered in placed:
+    for element, sprite, at, tip, notes, covered, tail_px in placed:
         if element["kind"] == "bubble":
             canvas = _draw_bubble(canvas, sprite, at, tip)
         else:
@@ -1269,9 +1302,19 @@ def _render_panel(page, panel, block, source, report):
             entry["shape"] = sprite.body[3]
             entry["tail"] = element.get("tail")
             entry["tail_tip"] = [round(tip[0] + rect[0], 1), round(tip[1] + rect[1], 1)] if tip else None
+            entry["tail_px"] = tail_px
         report["elements"].append(entry)
         report["warnings"] += notes
     return canvas
+
+
+def _tail_length(sprite, at, target):
+    # type: (Sprite, Tuple[int, int], Tuple[float, float]) -> int
+    """How far a tail runs: from the nearest edge of the bubble to its target, in pixels."""
+    ys, xs = np.nonzero(sprite.mask)
+    if not len(xs):
+        return 0
+    return int(round(float(np.min(np.hypot(xs + at[0] - target[0], ys + at[1] - target[1])))))
 
 
 def _variant_of(trial, trials, element):

@@ -637,3 +637,44 @@ def test_reading_order_gives_way_to_keep_zones_and_says_so(folder):
     assert first["keep_covered"] == [] and second["keep_covered"] == [], "keep zones first"
     if _middle_above(second["box"], first["box"]):
         assert any(w.startswith("page 1 panel 1: reading order: 'Who?' comes after 'Meanwhile.'") for w in report["warnings"])
+
+
+# ---------------------------------------------------------------- tail length
+
+TAILED = SINGLE % ("bubble: Over here.   @ top-right   tail: 300,1000\n"
+                   "keep: 200,900,400,1100")
+
+
+def test_a_bubble_stays_near_its_speaker_even_against_its_anchor(folder):
+    report = _boxes_report(folder, TAILED)
+    bubble = report["pages"][0]["panels"][0]["elements"][0]
+    panel = report["pages"][0]["panels"][0]
+    short = min(panel["rect"][2] - panel["rect"][0], panel["rect"][3] - panel["rect"][1])
+    assert bubble["tail_px"] <= composer.TAIL_LIMIT * short, bubble
+    assert bubble["keep_covered"] == [] and not any("tail of" in w for w in report["warnings"])
+    # without the tail term the anchor would win: far top-right corner, a tail across the panel
+    saved = composer.TAIL_COST, composer.LONG_TAIL_COST, composer.BUBBLE_ANCHOR
+    try:
+        composer.TAIL_COST, composer.LONG_TAIL_COST, composer.BUBBLE_ANCHOR = 0.0, 0.0, 8.0
+        far = _boxes_report(folder, TAILED)["pages"][0]["panels"][0]["elements"][0]
+    finally:
+        composer.TAIL_COST, composer.LONG_TAIL_COST, composer.BUBBLE_ANCHOR = saved
+    assert far["tail_px"] > bubble["tail_px"] * 1.5, (far["tail_px"], bubble["tail_px"])
+
+
+def test_a_bubble_near_its_speaker_grows_beyond_the_start_size(folder):
+    bubble = _boxes_report(folder, TAILED)["pages"][0]["panels"][0]["elements"][0]
+    start = round(0.026 * 1000)
+    assert bubble["size"] > start, bubble["size"]
+    capped = _boxes_report(folder, TAILED.replace("Over here.", "[2]Over here."))["pages"][0]["panels"][0]["elements"][0]
+    assert capped["size"] <= max(round(0.02 * 1000), composer.min_text(parse_spec(SINGLE % "")["pages"][0])), "[N] caps it"
+
+
+def test_a_long_tail_is_reported_with_the_room_the_keep_zones_leave(folder):
+    # the speaker sits in a keep zone that fills most of the panel: the bubble can only stand far off
+    text = SINGLE % "bubble: Far away.   tail: 700,700\nkeep: 100,100,1344,1344"
+    report = _boxes_report(folder, text)
+    bubble = report["pages"][0]["panels"][0]["elements"][0]
+    message = [w for w in report["warnings"] if "the tail of 'Far away.'" in w]
+    assert message and message[0].startswith("page 1 panel 1:") and ("%d px long" % bubble["tail_px"]) in message[0]
+    assert "no free pixel nearer its speaker than" in message[0]
