@@ -631,7 +631,7 @@ def _tail_of(region, rect):
     return max(past, key=past.get)
 
 
-PLACED_KINDS = ("text", "voice", "card", "sfx")
+PLACED_KINDS = ("text", "voice", "card", "sfx", "narration")
 
 
 def place_on_page(session, regions, wanted=None, settings=None):
@@ -672,7 +672,9 @@ def place_on_page(session, regions, wanted=None, settings=None):
                     header, fields = pages.card_parts(text)
                     elements.append({"kind": "card", "text": header, "fields": fields, "options": {}})
                 else:
-                    elements.append({"kind": kind, "text": text, "options": {}})
+                    elements.append({"kind": "caption" if kind == "narration" else kind, "text": text, "options": {}})
+                if region.get("anchor") in pages.ANCHORS:
+                    elements[-1]["anchor"] = region["anchor"]  # a spec's hint where it goes
                 movers.append(region)
             elif kind not in ("censor", "tone", "lines", "frame"):
                 keep.append(box)
@@ -764,11 +766,140 @@ def answer_page_export(body, root):
         return 404, {"error": GONE}
     if "page" not in session:
         return 400, {"error": "This image is not a page."}
+    root = root or os.path.join(BASE_DIR, "outputs")
+    number = _number(body.get("number"), 1, 1, 999)
     try:
-        return 200, export_page(session, root or os.path.join(BASE_DIR, "outputs"), body.get("project"),
-                                _number(body.get("number"), 1, 1, 999), bool(body.get("debug")))
+        done = export_page(session, root, body.get("project"), number, bool(body.get("debug")))
+        if isinstance(body.get("doc"), dict):
+            done["edit"] = save_edit(root, body.get("project"), number, body["doc"], body.get("lettering"))
+        return 200, done
     except Exception as error:
         return 500, {"error": "Could not export the page: %s" % error}
+
+
+# ---------------------------------------------------------------- pages saved to open again, and specs
+
+def _edit_folder(root, project):
+    return os.path.join(root, "comic-pages", _slug(project, "comic"), "_edit")
+
+
+def save_edit(root, project, number, doc, lettering):
+    """Keep what the editor needs to open a page again: <project>/_edit/page_NN.json, and the
+    images of its panels as files beside it (sources/), so it opens after a restart too."""
+    import hashlib
+
+    folder = _edit_folder(root, project)
+    sources = os.path.join(folder, "sources")
+    os.makedirs(sources, exist_ok=True)
+    panels = {}
+    for ident, fill in (doc.get("panels") or {}).items():
+        source = get_session(str((fill or {}).get("session") or ""))
+        if source is None:
+            continue
+        image = source["image"]
+        digest = hashlib.sha1(image.tobytes() + repr(image.size).encode("ascii")).hexdigest()[:16]
+        name = "%s.png" % digest
+        path = os.path.join(sources, name)
+        if not os.path.isfile(path):
+            image.save(path, "PNG")
+        panels[str(ident)] = {"source": "sources/" + name, "name": str(fill.get("name") or source["name"] or "image"),
+                              "cx": fill.get("cx"), "cy": fill.get("cy"), "zoom": fill.get("zoom")}
+    keep = dict((key, doc.get(key)) for key in ("size", "margin", "gutter", "border", "background", "layout"))
+    keep.update({"panels": panels, "project": doc.get("project"), "number": number})
+    lettering = lettering if isinstance(lettering, dict) else {}
+    data = {"version": 1, "page": keep,
+            "lettering": {"pins": lettering.get("pins") or {}, "regions": lettering.get("regions") or []}}
+    path = os.path.join(folder, "page_%02d.json" % number)
+    with io.open(path, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(data, ensure_ascii=False, indent=1))
+    return os.path.normpath(path)
+
+
+def saved_pages(root):
+    """The pages saved to open again: [{project, number, mtime}], newest first."""
+    found = []
+    base = os.path.join(root or "", "comic-pages")
+    if not root or not os.path.isdir(base):
+        return found
+    for project in os.listdir(base):
+        folder = os.path.join(base, project, "_edit")
+        if not os.path.isdir(folder):
+            continue
+        for name in os.listdir(folder):
+            match = re.match(r"^page_(\d+)\.json$", name)
+            if match:
+                found.append({"project": project, "number": int(match.group(1)),
+                              "mtime": int(os.path.getmtime(os.path.join(folder, name)))})
+    return sorted(found, key=lambda entry: -entry["mtime"])
+
+
+def _opened(path, name, opened):
+    """A tray session for an image file, opened once per path."""
+    if path not in opened:
+        with Image.open(path) as image:
+            info = image.info
+            picture = upright(image)
+            picture.load()
+            picture.info.update(info)
+        session = new_session(picture, name, tray=True)
+        opened[path] = {"session": session["id"], "width": picture.width, "height": picture.height, "name": name,
+                        "path": os.path.normpath(path)}
+    return opened[path]
+
+
+def answer_page_load(body, root):
+    project = _slug(body.get("project"), "comic")
+    number = _number(body.get("number"), 1, 1, 999)
+    folder = _edit_folder(root, project)
+    path = os.path.join(folder, "page_%02d.json" % number)
+    if not root or not os.path.isfile(path):
+        return 404, {"error": "No saved page %s / %d." % (project, number)}
+    try:
+        with io.open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        page = data.get("page") or {}
+        opened, panels, missing = {}, {}, []
+        for ident, fill in (page.get("panels") or {}).items():
+            source = os.path.normpath(os.path.join(folder, str(fill.get("source") or "")))
+            if not source.startswith(os.path.normpath(folder) + os.sep) or not os.path.isfile(source):
+                missing.append(ident)
+                continue
+            image = _opened(source, fill.get("name") or "image", opened)
+            panels[ident] = dict(image, **dict((key, fill.get(key)) for key in ("cx", "cy", "zoom") if fill.get(key) is not None))
+        page["panels"] = panels
+        page["project"], page["number"] = project, number
+        return 200, {"page": page, "lettering": data.get("lettering") or {"pins": {}, "regions": []},
+                     "tray": list(opened.values()),
+                     "warnings": ["panel %s: its image file is missing" % ident for ident in missing]}
+    except Exception as error:
+        return 500, {"error": "Could not open the saved page: %s" % error}
+
+
+def answer_page_specs(folder):
+    folder = os.path.expanduser(str(folder or "").strip().strip('"'))
+    if not folder or not os.path.isdir(folder):
+        return 400, {"error": "No such folder: %s" % (folder or "(empty)")}
+    return 200, {"folder": os.path.normpath(folder), "specs": pages.spec_pages(folder)}
+
+
+def answer_page_import(body):
+    """A page of a spec file, ready for the editor: its images opened, its texts as areas."""
+    path = str(body.get("path") or "")
+    if not path.lower().endswith(".txt") or not os.path.isfile(path):
+        return 404, {"error": "No such spec file: %s" % path}
+    try:
+        page = pages.spec_to_editor(path, body.get("page"))
+        opened, panels = {}, {}
+        for ident, fill in page["panels"].items():
+            panels[ident] = dict(_opened(fill["path"], fill["name"], opened), **fill["view"])
+        page["panels"] = panels
+        regions = page.pop("regions")
+        return 200, {"page": page, "lettering": {"pins": {}, "regions": regions}, "tray": list(opened.values()),
+                     "warnings": page.pop("warnings")}
+    except pages.SpecError as error:
+        return 400, {"error": "%s: %s" % (os.path.basename(path), error)}
+    except Exception as error:
+        return 500, {"error": "Could not import %s: %s: %s" % (os.path.basename(path), type(error).__name__, error)}
 
 
 def result_image(session_id):
@@ -967,6 +1098,23 @@ def register(app, saver=None, outputs=None, folders=None):
     async def page_export(request: Request):
         return reply(await run_in_threadpool(answer_page_export, await request.json(), outputs))
 
+    @app.get("/comic_lettering/page/saved")
+    async def page_saved():
+        listed = await run_in_threadpool(saved_pages, outputs)
+        return JSONResponse({"pages": listed}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/comic_lettering/page/load")
+    async def page_load(request: Request):
+        return reply(await run_in_threadpool(answer_page_load, await request.json(), outputs))
+
+    @app.get("/comic_lettering/page/specs")
+    async def page_specs(folder: str = ""):
+        return reply(await run_in_threadpool(answer_page_specs, folder))
+
+    @app.post("/comic_lettering/page/import")
+    async def page_import(request: Request):
+        return reply(await run_in_threadpool(answer_page_import, await request.json()))
+
     @app.get("/comic_lettering/page/recent")
     async def page_recent():
         listed = await run_in_threadpool(recent_outputs, image_folders())
@@ -1090,6 +1238,23 @@ def register_aiohttp(routes, saver=None, outputs=None, folders=None):
     @routes.post("/comic_lettering/page/export")
     async def page_export(request):
         return reply(await threaded(answer_page_export, await body_of(request), outputs))
+
+    @routes.get("/comic_lettering/page/saved")
+    async def page_saved(request):
+        listed = await threaded(saved_pages, outputs)
+        return aio.json_response({"pages": listed}, headers={"Cache-Control": "no-store"})
+
+    @routes.post("/comic_lettering/page/load")
+    async def page_load(request):
+        return reply(await threaded(answer_page_load, await body_of(request), outputs))
+
+    @routes.get("/comic_lettering/page/specs")
+    async def page_specs(request):
+        return reply(await threaded(answer_page_specs, request.query.get("folder", "")))
+
+    @routes.post("/comic_lettering/page/import")
+    async def page_import(request):
+        return reply(await threaded(answer_page_import, await body_of(request)))
 
     @routes.get("/comic_lettering/page/recent")
     async def page_recent(request):

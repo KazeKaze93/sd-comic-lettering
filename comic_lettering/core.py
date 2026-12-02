@@ -116,7 +116,8 @@ def arrange(image, text="", caption="", spill=True, placement="auto", style=None
     letters are about as tall as the brush is wide. "flip" turns that direction round.
     A shape {"type": "erase", "points": [...], "width": w} rubs out what the shapes before
     it painted.
-    kind "voice": the text in a box for a speaker outside the panel; kind "card": a form,
+    kind "voice": the text in a box for a speaker outside the panel; kind "narration": the
+    narrator's box (pale yellow, capitals); kind "card": a form,
     its first line the header and each next line "LABEL: value". Both are drawn as large as
     the region's box allows.
 
@@ -374,8 +375,8 @@ BUBBLE_FILLS = ("light", "dark", "black", "gray", "blue", "soft")  # what an are
 SOFT_BODY = (110, 110, 110)           # the color of a soft patch, which is half clear
 SOFT_AREA_ALPHA = 0.55
 SOFT_AREA_BLUR = 0.012                # of the image's height: how far a soft area's edge is smeared
-REGION_KINDS = ("text", "sfx", "keepout", "censor", "mark", "tone", "lines", "frame", "voice", "card")
-BOXES = ("voice", "card")  # regions drawn as a box of the page composer: an off-screen speaker, a form
+REGION_KINDS = ("text", "sfx", "keepout", "censor", "mark", "tone", "lines", "frame", "voice", "card", "narration")
+BOXES = ("voice", "card", "narration")  # regions drawn as a box of the page composer: an off-screen speaker, a form, narration
 PANEL_INSET = 0.012        # of the page height: a band inside each panel that automatic placement keeps off
 PAINTED = ("censor", "tone", "lines", "frame")  # regions that are painted on the art, under the lettering
 TEXTLESS = ("keepout",) + PAINTED               # regions that carry no text

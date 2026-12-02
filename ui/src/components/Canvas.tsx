@@ -197,6 +197,7 @@ const TINTS: Record<Region['kind'], string> = {
   frame: 'rgb(var(--cl-hand))',
   voice: 'rgb(var(--cl-hand))',
   card: 'rgb(var(--cl-hand))',
+  narration: 'rgb(var(--cl-hand))',
 }
 function pathOf(points: [number, number][], closed: boolean) {
   return points.map(([x, y], index) => `${index ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ') + (closed ? ' Z' : '')

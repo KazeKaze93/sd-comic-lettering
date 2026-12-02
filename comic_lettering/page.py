@@ -1173,6 +1173,140 @@ def _start_size(element, page):
     return max(10, int(round(page.get("box_size") or BOX_SIZE * height)))
 
 
+# ---------------------------------------------------------------- specs opened in the editor
+
+def tree_from_rects(rects):
+    # type: (Dict[str, List[int]]) -> Dict
+    """The layout tree of the editor for panel rectangles: the page is cut across where no panel
+    is in the way (rows), else down (columns), and each part again. Each part's size is its
+    length in pixels, so layout_rects gives the same rectangles back. SpecError for a grid that
+    cannot be cut this way."""
+    ids = list(rects)
+    if len(ids) == 1:
+        return {"panel": ids[0]}
+    for axis, (lo, hi) in (("rows", (1, 3)), ("cols", (0, 2))):
+        ordered = sorted(ids, key=lambda key: rects[key][lo])
+        groups, reach = [], None
+        for key in ordered:
+            if reach is not None and rects[key][lo] >= reach:
+                groups.append([])
+            if not groups:
+                groups.append([])
+            groups[-1].append(key)
+            reach = max(reach or rects[key][hi], rects[key][hi])
+        if len(groups) > 1:
+            sizes = [max(rects[k][hi] for k in group) - min(rects[k][lo] for k in group) for group in groups]
+            return {"split": axis, "sizes": [float(v) for v in sizes],
+                    "children": [tree_from_rects(dict((k, rects[k]) for k in group)) for group in groups]}
+    raise SpecError("the panels %s cannot be cut apart by straight lines across the page" % ", ".join(ids))
+
+
+SPEC_SHAPES = ("oval", "box", "cloud", "burst", "thought", "wavy", "jagged", "drip", "torn", "message", "soft", "label")
+OFFSCREEN_SIDES = {"offscreen-up": "up", "offscreen-down": "down", "offscreen-left": "left", "offscreen-right": "right"}
+
+
+def _box_in(rect, share_w, share_h, step):
+    # type: (List[int], float, float, int) -> List[float]
+    """A starting box in a panel, a little lower for each text, until the engine places it."""
+    w, h = (rect[2] - rect[0]) * share_w, (rect[3] - rect[1]) * share_h
+    cx = (rect[0] + rect[2]) / 2.0
+    cy = rect[1] + (rect[3] - rect[1]) * min(0.85, 0.25 + 0.15 * step)
+    return [round(cx - w / 2.0, 1), round(cy - h / 2.0, 1), round(cx + w / 2.0, 1), round(cy + h / 2.0, 1)]
+
+
+def _rect_shape(box):
+    # type: (List[float]) -> Dict
+    x0, y0, x1, y1 = [round(float(v), 1) for v in box]
+    return {"type": "polygon", "points": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]}
+
+
+def spec_to_editor(spec_path, page_id=None):
+    # type: (str, Optional[str]) -> Dict
+    """One page of a spec file as the editor keeps a page: its paper, the layout tree, each
+    panel's source image (an absolute path) with the view that shows its crop, and its texts as
+    areas for the placement engine ("auto"): bubbles with their tails, voice boxes, narration,
+    forms and effects; keep zones as areas kept clear. Coordinates are page pixels."""
+    spec = load_spec(spec_path)
+    pages = spec["pages"]
+    page = next((p for p in pages if page_id is None or p["id"] == str(page_id)), None)
+    if page is None:
+        raise SpecError("the spec has no PAGE %s" % page_id)
+    laid = next(entry for entry, p in zip(plan(spec)["pages"], pages) if p is page)
+    rects, _ = panel_rects(page)
+    regions, panels = [], {}
+    count = [0]
+
+    def ident():
+        count[0] += 1
+        return "s%d" % count[0]
+
+    for entry in laid["panels"]:
+        key, rect = entry["panel"], entry["rect"]
+        block = page["panels"][key]
+        mapping = Mapping(entry["crop_used"], rect)
+        size = tuple(entry["source_size"])
+        panels[key] = {"path": os.path.abspath(entry["path"]), "width": size[0], "height": size[1],
+                       "name": os.path.basename(entry["path"]),
+                       "view": crop_view(size, (rect[2] - rect[0], rect[3] - rect[1]), block["crop"])}
+        for zone in block["keep"]:
+            regions.append({"id": ident(), "kind": "keepout", "text": "", "fill": "none",
+                            "shapes": [_rect_shape(mapping.box(zone))]})
+        for step, element in enumerate(block["elements"]):
+            kind, options = element["kind"], element.get("options") or {}
+            before = len(regions)
+            if kind == "bubble":
+                box = _box_in(rect, 0.34, 0.18, step)
+                tail = element.get("tail")
+                template = {"shape": options.get("shape") if options.get("shape") in SPEC_SHAPES else "oval",
+                            "tail": "none", "box": box}
+                if isinstance(tail, list):
+                    template["tail"] = "down"
+                    template["tip"] = [round(v, 1) for v in mapping.point(tail[0], tail[1])]
+                elif tail in OFFSCREEN_SIDES:
+                    template["tail"] = OFFSCREEN_SIDES[tail]
+                regions.append({"id": ident(), "kind": "text", "text": element["text"],
+                                "fill": "dark" if options.get("theme") == "dark" else "light",
+                                "template": template, "shapes": [], "auto": True})
+            elif kind == "card":
+                text = "\n".join([element["text"]] + ["%s: %s" % (f["label"], f["value"]) for f in element.get("fields", [])])
+                regions.append({"id": ident(), "kind": "card", "text": text, "fill": "none", "auto": True,
+                                "shapes": [_rect_shape(_box_in(rect, 0.4, 0.4, step))]})
+            else:
+                region_kind = {"caption": "narration", "voice": "voice", "sfx": "sfx"}[kind]
+                regions.append({"id": ident(), "kind": region_kind, "text": element["text"], "fill": "none", "auto": True,
+                                "shapes": [_rect_shape(_box_in(rect, 0.4, 0.12, step))]})
+            if element.get("anchor") and len(regions) > before:
+                regions[-1]["anchor"] = element["anchor"]  # the spec's hint where it goes, for the engine
+    name = os.path.splitext(os.path.basename(spec_path))[0]
+    folder = os.path.basename(os.path.dirname(os.path.abspath(spec_path)))
+    if folder.lower() in ("specs", "spec", "pages"):
+        folder = os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(spec_path))))
+    digits = re.findall(r"\d+", page["id"]) or re.findall(r"\d+", name) or ["1"]
+    prefix = re.sub(r"[\d_\-\s]+$", "", page["id"]) if not page["id"].isdigit() else ""
+    return {"size": list(page["size"]), "margin": page.get("margin", MARGIN), "gutter": page.get("gutter", GUTTER),
+            "border": page.get("border", BORDER), "background": page.get("background", BACKGROUND),
+            "layout": tree_from_rects(rects), "panels": panels, "regions": regions,
+            "project": folder + ("-" + prefix if prefix else ""), "number": int(digits[-1]),
+            "font": page.get("font"), "warnings": laid["warnings"]}
+
+
+def spec_pages(folder):
+    # type: (str) -> List[Dict]
+    """The spec files of a folder and the pages in each: [{path, file, page, error}], by file name."""
+    found = []
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        if not name.lower().endswith(".txt") or not os.path.isfile(path):
+            continue
+        try:
+            spec = load_spec(path)
+            for page in spec["pages"]:
+                found.append({"path": path, "file": name, "page": page["id"], "error": None})
+        except SpecError as error:
+            found.append({"path": path, "file": name, "page": None, "error": str(error)})
+    return found
+
+
 # ---------------------------------------------------------------- boxes drawn in the editor
 
 def card_parts(text):
@@ -1200,7 +1334,7 @@ def box_sprite(kind, text, box_w, box_h, size):
         header, fields = card_parts(text)
         element = {"kind": "card", "text": header, "fields": fields, "options": {}}
         return _card_sprite(element, page, box_w / CARD_WIDTHS[0], 1e6, size)
-    element = {"kind": "voice", "text": text or " ", "options": {}}
+    element = {"kind": "caption" if kind == "narration" else "voice", "text": text or " ", "options": {}}
     return _box_sprite(element, page, 2.0 * max(8.0, box_w - size), 1e6, size)
 
 

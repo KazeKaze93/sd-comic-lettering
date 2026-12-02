@@ -349,6 +349,10 @@ On a page the server letters the session with `arrange(..., panels=[rect, ...])`
 
 `POST /comic_lettering/page/place {session, regions, panels?}` runs `page.place_panel` (the composer's `_render_panel`, drawing thrown away) on the page's panels: regions marked `auto` with text are placed (template bubbles as `bubble`, with `template.tip` as the tail target, or an `offscreen-*` side when the tip is outside the panel; `voice`, `card`, `sfx`), every other area of the panel is a keep zone. It answers `{placed: {region id: box}, warnings}`; the editor moves those regions there.
 
+Saving a page with `doc` and `lettering` in the export also writes `<project>/_edit/page_NN.json` (`{"version": 1, "page": {...layout, panels: {id: {source, name, cx, cy, zoom}}}, "lettering": {pins, regions}}`) and each panel's image as `_edit/sources/<hash>.png`. `GET /page/saved` lists those pages, `POST /page/load {project, number}` opens one: its images as tray sessions, its layout and lettering as saved.
+
+`GET /page/specs?folder=` lists the pages of the spec files of a folder (or why a file could not be read); `POST /page/import {path, page}` opens one with `page.spec_to_editor`: the grid becomes a tree of cuts (`tree_from_rects`, the same rectangles), each crop the view that shows it (`crop_view`), each text an area marked auto (a bubble's tail target becomes its template's tip, an off-screen speaker its tail's side; `caption` is a `narration` region), each keep zone a `keepout` region. The editor then runs `/page/place` on the whole page.
+
 `GET /comic_lettering/page/recent` lists the newest images (`.png`, `.jpg`, `.webp`) of the folders the host saves into, three folders deep, without `comic-pages`: on A1111 the `outdir_*` settings and `outputs/`, on ComfyUI the output directory. `GET /page/thumb?path=` and `POST /page/open {path}` take an absolute path inside one of those folders; links inside them are allowed (an outputs subfolder is often a junction to another drive), a path that climbs out with `..` is not. `GET /comic_lettering/thumb/<session>` is a small JPEG of a session's image.
 
 ## Page composer

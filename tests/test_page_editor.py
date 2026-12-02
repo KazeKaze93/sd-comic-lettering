@@ -392,3 +392,154 @@ def test_a_tip_outside_the_panel_is_an_offscreen_speaker():
     assert tail([180, 90]) == "offscreen-right"
     assert tail([50, 140]) == "offscreen-down"
     assert web._tail_of({"template": {}}, rect) is None
+
+
+# ---------------------------------------------------------------- pages saved and specs opened
+
+TALL_RIGHT_SPEC = """# a tall panel on the right, a row under all
+PAGE 7
+size: 1600x2100
+margin: 40
+gutter: 30
+font: Bangers
+
+ROW h=760
+  PANEL 1 w=2
+  PANEL 2 w=3 rows=2
+ROW h=700
+  PANEL 3 w=2
+ROW h=470
+  PANEL 4
+
+--- PANEL 1 ---
+src: art.png
+crop: 0,0,400,300
+caption: THE NEXT DAY.   @ top-left
+bubble: Hello there.   @ top-right   tail: 200,150
+keep: 100,100,200,200
+
+--- PANEL 2 ---
+src: art.png
+crop: 300,0,800,1000
+voice: Who is it?
+bubble: Me.   tail: offscreen-up
+
+--- PANEL 3 ---
+src: other.png
+crop: 0,0,300,300
+sfx: KNOCK
+
+--- PANEL 4 ---
+src: art.png
+crop: 0,600,800,900
+card: FORM No. 7
+  NAME: Vyra
+  CLASS: Ranger
+"""
+
+
+def spec_folder(tmp_path):
+    folder = tmp_path / "book" / "specs"
+    folder.mkdir(parents=True)
+    Image.new("RGB", (800, 1000), (200, 120, 60)).save(str(tmp_path / "book" / "art.png"))
+    Image.new("RGB", (300, 300), (60, 120, 200)).save(str(tmp_path / "book" / "other.png"))
+    (folder / "page_07_test.txt").write_text(TALL_RIGHT_SPEC, encoding="utf-8")
+    (folder / "broken.txt").write_text("PAGE 1\nsize: 10x10\n", encoding="utf-8")
+    (folder / "notes.md").write_text("not a spec", encoding="utf-8")
+    return folder
+
+
+def test_a_grid_with_spans_becomes_the_same_tree_of_cuts(tmp_path):
+    spec = pages.parse_spec(TALL_RIGHT_SPEC)
+    rects, _ = pages.panel_rects(spec["pages"][0])
+    tree = pages.tree_from_rects(rects)
+    assert tree["split"] == "rows" and tree["children"][1] == {"panel": "4"}
+    assert tree["children"][0]["split"] == "cols"
+    assert pages.layout_rects(tree, [1600, 2100], 40, 30) == rects
+    with pytest.raises(SpecError, match="cannot be cut"):
+        # a pinwheel: no straight cut runs across it
+        pages.tree_from_rects({"a": [0, 0, 60, 30], "b": [60, 0, 100, 60], "c": [40, 60, 100, 100],
+                               "d": [0, 30, 40, 100], "e": [40, 30, 60, 60]})
+
+
+def test_a_spec_page_opens_as_an_editor_page(tmp_path):
+    folder = spec_folder(tmp_path)
+    page = pages.spec_to_editor(str(folder / "page_07_test.txt"))
+    assert (page["project"], page["number"], page["font"]) == ("book", 7, "Bangers")
+    assert pages.layout_rects(page["layout"], page["size"], page["margin"], page["gutter"]) == \
+        pages.panel_rects(pages.load_spec(str(folder / "page_07_test.txt"))["pages"][0])[0]
+    assert page["panels"]["3"]["name"] == "other.png" and page["panels"]["1"]["path"].endswith("art.png")
+    kinds = [(region["kind"], region.get("auto", False)) for region in page["regions"]]
+    assert kinds == [("keepout", False), ("narration", True), ("text", True), ("voice", True), ("text", True),
+                     ("sfx", True), ("card", True)]
+    first_bubble, second_bubble = [r for r in page["regions"] if r["kind"] == "text"]
+    rect = pages.panel_rects(pages.load_spec(str(folder / "page_07_test.txt"))["pages"][0])[0]["1"]
+    tip = first_bubble["template"]["tip"]
+    assert rect[0] <= tip[0] <= rect[2] and rect[1] <= tip[1] <= rect[3]
+    assert second_bubble["template"]["tail"] == "up" and "tip" not in second_bubble["template"]
+    assert page["regions"][1]["anchor"] == "top-left" and page["regions"][2]["anchor"] == "top-right"
+    card = page["regions"][-1]
+    assert card["text"] == "FORM No. 7\nNAME: Vyra\nCLASS: Ranger"
+    listed = pages.spec_pages(str(folder))
+    assert [(e["file"], e["page"]) for e in listed if not e["error"]] == [("page_07_test.txt", "7")]
+    assert [e["file"] for e in listed if e["error"]] == ["broken.txt"]
+
+
+def test_import_opens_the_images_and_auto_place_puts_the_texts_in_their_panels(tmp_path):
+    folder = spec_folder(tmp_path)
+    status, opened = web.answer_page_import({"path": str(folder / "page_07_test.txt"), "page": "7"})
+    assert status == 200, opened
+    assert len(opened["tray"]) == 2  # art.png once, other.png once
+    fills = opened["page"]["panels"]
+    assert fills["1"]["session"] == fills["2"]["session"] != fills["3"]["session"]
+    status, made = web.answer_page_compose({"page": dict(opened["page"])})
+    assert status == 200
+    regions = opened["lettering"]["regions"]
+    for region in regions:  # the editor draws a bubble's outline from its template
+        if region.get("template") and not region["shapes"]:
+            region["shapes"] = [pages._rect_shape(region["template"]["box"])]
+    status, placed = web.answer_page_place({"session": made["session"], "regions": regions})
+    assert status == 200, placed
+    texts = [r for r in regions if r.get("auto")]
+    assert set(placed["placed"]) == set(r["id"] for r in texts)
+    rects = dict((p["id"], p["rect"]) for p in made["panels"])
+    for region in texts:
+        box = placed["placed"][region["id"]]
+        assert any(r[0] <= box[0] and r[1] <= box[1] and box[2] <= r[2] and box[3] <= r[3] for r in rects.values())
+    assert web.answer_page_import({"path": str(folder / "broken.txt")})[0] == 400
+    assert web.answer_page_import({"path": str(folder / "notes.md")})[0] == 404
+    assert web.answer_page_specs(str(folder))[1]["specs"][0]["file"] == "broken.txt"
+    assert web.answer_page_specs(str(tmp_path / "none"))[0] == 400
+
+
+def test_a_saved_page_opens_again_with_its_images_and_lettering(tmp_path):
+    art = upload((10, 160, 90), (300, 400), name="hero.png")
+    layout = {"split": "cols", "sizes": [1, 1], "children": [{"panel": "1"}, {"panel": "2"}]}
+    doc = {"size": [800, 1000], "margin": 40, "gutter": 30, "border": 6, "background": "#ffffff", "layout": layout,
+           "panels": {"1": {"session": art, "name": "hero.png", "zoom": 1.5, "cx": 150, "cy": 200}}, "project": "My book"}
+    _, made = web.answer_page_compose({"page": doc})
+    lettering = {"pins": {"caption": {"cx": 100, "cy": 100}}, "regions": [box_region("v", "voice", (60, 60, 300, 140), "Hi")]}
+    status, out = web.answer_page_export({"session": made["session"], "project": "My book", "number": 2, "doc": doc,
+                                          "lettering": lettering}, str(tmp_path))
+    assert status == 200 and out["edit"].endswith(os.path.join("My_book", "_edit", "page_02.json"))
+    assert len(os.listdir(str(tmp_path / "comic-pages" / "My_book" / "_edit" / "sources"))) == 1
+    assert web.saved_pages(str(tmp_path))[0]["project"] == "My_book"
+    # after a restart of the server the uploaded image is gone, but the page opens from its files
+    web._sessions.pop(art, None)
+    status, opened = web.answer_page_load({"project": "My_book", "number": 2}, str(tmp_path))
+    assert status == 200, opened
+    fill = opened["page"]["panels"]["1"]
+    assert (fill["width"], fill["height"], fill["zoom"], fill["cx"]) == (300, 400, 1.5, 150)
+    assert web.get_session(fill["session"])["image"].getpixel((5, 5)) == (10, 160, 90)
+    assert opened["lettering"] == lettering and opened["page"]["layout"] == layout
+    assert web.answer_page_load({"project": "My_book", "number": 9}, str(tmp_path))[0] == 404
+
+
+def test_narration_is_drawn_in_its_box():
+    page = blue_page()
+    scene = arrange(page, "", style=Style(), regions=[box_region("n", "narration", (40, 40, 500, 120), "The next day.")],
+                    panels=PANELS)
+    item = scene["items"][0]
+    assert item["kind"] == "box" and item["box_kind"] == "narration"
+    out = draw(page, scene)
+    assert pages.CAPTION_FILL in [out.getpixel((x, 80)) for x in range(40, 500, 3)]

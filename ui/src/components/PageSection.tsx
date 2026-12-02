@@ -2,11 +2,112 @@ import { useRef, useState } from 'react'
 import { api } from '../api'
 import { layoutRects, MAX_ZOOM, PAGE_PRESETS, readingOrder, TEMPLATES, UPSCALE_WARN, viewCrop } from '../pageLayout'
 import { useStore } from '../store'
-import type { LayoutNode, PageDoc, PageImage } from '../types'
+import type { LayoutNode, PageDoc, PageImage, SpecEntry } from '../types'
 import { Button, Icon, Label, Section, Select, Slider, Toggle } from './controls'
 import { OUTPUT_DRAG, TRAY_DRAG } from './PagePanels'
 
 const THUMB = 'relative aspect-square overflow-hidden rounded border bg-cl-raised'
+
+const SPEC_FOLDER = 'comic-lettering:spec-folder'
+
+/** Open a page again: one saved by the editor, or a page of a spec file (its texts are placed by the engine). */
+function OpenPages() {
+  const store = useStore.getState()
+  const [shown, setShown] = useState<'saved' | 'spec' | null>(null)
+  const [saved, setSaved] = useState<{ project: string; number: number; mtime: number }[] | null>(null)
+  const [folder, setFolder] = useState(() => window.localStorage.getItem(SPEC_FOLDER) ?? '')
+  const [specs, setSpecs] = useState<SpecEntry[] | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const listSpecs = async () => {
+    setProblem(null)
+    try {
+      const listed = await api.specs(folder)
+      window.localStorage.setItem(SPEC_FOLDER, listed.folder)
+      setFolder(listed.folder)
+      setSpecs(listed.specs)
+    } catch (error) {
+      setSpecs(null)
+      setProblem(error instanceof Error ? error.message : String(error))
+    }
+  }
+  const row = 'flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-xs hover:bg-cl-border/60'
+  return (
+    <>
+      <div className="flex items-center gap-1.5">
+        <Button
+          active={shown === 'saved'}
+          onClick={() => {
+            if (shown !== 'saved') void api.savedPages().then((listed) => setSaved(listed.pages)).catch(() => setSaved([]))
+            setShown(shown === 'saved' ? null : 'saved')
+          }}
+          title="Pages saved with Save: open one to change it"
+        >
+          Saved pages
+        </Button>
+        <Button active={shown === 'spec'} onClick={() => setShown(shown === 'spec' ? null : 'spec')} title="Open a page of a spec file (.txt): its texts are placed automatically">
+          Import spec
+        </Button>
+      </div>
+      {shown === 'saved' && (
+        <div className="flex max-h-56 flex-col overflow-y-auto rounded border border-cl-border">
+          {saved === null ? (
+            <p className="p-2 text-[11px] text-cl-muted">Looking…</p>
+          ) : saved.length === 0 ? (
+            <p className="p-2 text-[11px] text-cl-muted">No saved pages yet: Save keeps each page so it can be opened again.</p>
+          ) : (
+            saved.map((entry) => (
+              <button key={`${entry.project}/${entry.number}`} type="button" className={row} onClick={() => void store.openSaved(entry.project, entry.number)}>
+                <span className="truncate">
+                  {entry.project} · page {entry.number}
+                </span>
+                <span className="shrink-0 text-[11px] text-cl-muted">{new Date(entry.mtime * 1000).toLocaleString()}</span>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+      {shown === 'spec' && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-end gap-1.5">
+            <label className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <Label>Folder with spec files</Label>
+              <input
+                type="text"
+                value={folder}
+                spellCheck={false}
+                placeholder="C:\Users\you\comic\specs"
+                onChange={(event) => setFolder(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') void listSpecs()
+                }}
+                className={FIELD}
+              />
+            </label>
+            <Button onClick={() => void listSpecs()}>List</Button>
+          </div>
+          {problem && <p className="text-[11px] text-cl-danger">{problem}</p>}
+          {specs && (
+            <div className="flex max-h-64 flex-col overflow-y-auto rounded border border-cl-border">
+              {specs.length === 0 && <p className="p-2 text-[11px] text-cl-muted">No .txt files in this folder.</p>}
+              {specs.map((entry) =>
+                entry.error ? (
+                  <p key={entry.path} className="px-2 py-1 text-[11px] text-cl-danger" title={entry.error}>
+                    {entry.file}: {entry.error}
+                  </p>
+                ) : (
+                  <button key={`${entry.path}#${entry.page}`} type="button" className={row} onClick={() => void store.openSpec(entry.path, entry.page)}>
+                    <span className="truncate">{entry.file}</span>
+                    <span className="shrink-0 text-[11px] text-cl-muted">PAGE {entry.page}</span>
+                  </button>
+                ),
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
 
 /** The images put aside for the page: a click puts one into the picked panel (or the first empty
  * one), a drag puts it into the panel it is dropped on. Below them, the newest images of the outputs folder. */
@@ -226,6 +327,7 @@ export function PageSection() {
       open={open}
       onToggle={(value) => store.setOpen('page', value)}
     >
+      <OpenPages />
       <div className="grid grid-cols-2 gap-2">
         <Select
           label="Size"

@@ -1,4 +1,4 @@
-import type { Options, PageDoc, PageImage, PageResult, Pin, Region, RecentImage, RenderResult, Settings } from './types'
+import type { OpenedPage, Options, PageDoc, PageImage, PageResult, Pin, Region, RecentImage, RenderResult, Settings, SpecEntry } from './types'
 
 const BASE = '/comic_lettering'
 
@@ -78,8 +78,24 @@ export const api = {
   thumbUrl: (image: PageImage) => `${BASE}/thumb/${image.session}`,
 
   /** Write the page into the host's outputs: comic-pages/<project>/page_NN.png. */
-  exportPage: (session: string, project: string, number: number, debug: boolean) =>
-    post<{ path: string; replaced: boolean; files: string[]; warnings: string[] }>('/page/export', { session, project, number, debug }),
+  exportPage: (session: string, project: string, number: number, debug: boolean, doc?: PageDoc, lettering?: { pins: Record<string, Pin>; regions: Region[] }) =>
+    post<{ path: string; replaced: boolean; files: string[]; warnings: string[]; edit?: string }>('/page/export', {
+      session,
+      project,
+      number,
+      debug,
+      doc: doc && { ...doc, tray: undefined },
+      lettering,
+    }),
+
+  /** The pages saved to open again, newest first. */
+  savedPages: () => fetch(`${BASE}/page/saved`).then((response) => unwrap<{ pages: { project: string; number: number; mtime: number }[] }>(response)),
+  loadPage: (project: string, number: number) => post<OpenedPage>('/page/load', { project, number }),
+  /** The spec files of a folder on this machine, and their pages. */
+  specs: (folder: string) =>
+    fetch(`${BASE}/page/specs?folder=${encodeURIComponent(folder)}`).then((response) => unwrap<{ folder: string; specs: SpecEntry[] }>(response)),
+  importSpec: (path: string, page: string | null) =>
+    post<OpenedPage & { page: { project: string; number: number; font?: string } }>('/page/import', { path, page }),
 
   imageUrl: (session: string, which: 'original' | 'result', version: number) =>
     `${BASE}/image/${session}/${which}?v=${version}`,

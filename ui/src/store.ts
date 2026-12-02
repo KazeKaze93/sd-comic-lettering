@@ -4,7 +4,7 @@ import { tellHost, type NodeState } from './bridge'
 import { boxOf, bubbleShapes, turned, type Box } from './geometry'
 import { applyTemplate, layoutRects, mergePanel, readingOrder, settledView, splitPanel } from './pageLayout'
 import { firstLook, LOOKS } from './regionKinds'
-import type { BubbleTemplate, HostImage, LayoutNode, Options, PageDoc, PageImage, PanelFill, PanelInfo, RecentImage, Pin, Region, RegionKind, RegionLook, SectionId, Settings, Shape, Slot, Source, Tool } from './types'
+import type { BubbleTemplate, HostImage, LayoutNode, OpenedPage, Options, PageDoc, PageImage, PanelFill, PanelInfo, RecentImage, Pin, Region, RegionKind, RegionLook, SectionId, Settings, Shape, Slot, Source, Tool } from './types'
 
 const FONT_KEYS = ['font', 'caption_font', 'sfx_font']
 
@@ -141,6 +141,10 @@ interface State {
   autoPlace: (panels?: string[]) => Promise<void>
   /** The panel of the page an area is in, by the middle of its box. */
   panelOf: (region: Region) => string | null
+  /** Open a page saved by the editor (by its project and number). */
+  openSaved: (project: string, number: number) => Promise<void>
+  /** Open a page of a spec file; its texts are placed by the engine. */
+  openSpec: (path: string, page: string | null) => Promise<void>
 }
 
 /** The outline of a box, as the shape of a voice box or a form. */
@@ -442,6 +446,33 @@ export const useStore = create<State>((set, get) => {
     }
     set((state) => ({ page: { ...state.page, ...change } }))
     void compose()
+  }
+
+  /** A page opened from a file replaces the one being built: a new start, with nothing to take back. */
+  const openPage = async (opened: OpenedPage, place: boolean) => {
+    const now = get()
+    const doc: PageDoc = { ...NEW_PAGE, ...opened.page, tray: withTray(now.page.tray, opened.tray), debug: now.page.debug } as PageDoc
+    // Areas from a spec come without outlines: a bubble's is its template's.
+    const regions = opened.lettering.regions.map((region) =>
+      region.template && !region.shapes.length ? { ...region, shapes: bubbleShapes(region.template) } : region,
+    )
+    past = []
+    future = []
+    syncHistoryFlags()
+    set((state) => ({
+      page: doc,
+      panel: null,
+      region: null,
+      selected: null,
+      source: 'page',
+      tool: 'panels',
+      slots: state.slots.page ? { ...state.slots, page: { ...state.slots.page, pins: opened.lettering.pins ?? {}, regions } } : state.slots,
+    }))
+    if (!get().slots.page) savedLettering = { pins: opened.lettering.pins ?? {}, regions }
+    await compose()
+    if (place) await get().autoPlace()
+    const notes = opened.warnings.length ? ` · ${opened.warnings.join(' · ')}` : ''
+    set((state) => ({ busy: false, status: `Opened ${doc.project} / page ${doc.number}${notes}${state.status ? ` · ${state.status}` : ''}`, warning: state.warning || opened.warnings.length > 0 }))
   }
 
   /** Where an image goes when no panel is named: the picked panel, else the first empty one in reading order. */
@@ -1232,13 +1263,36 @@ export const useStore = create<State>((set, get) => {
       }
     },
 
+    openSaved: async (project, number) => {
+      set({ busy: true, error: null })
+      try {
+        await openPage(await api.loadPage(project, number), false)
+      } catch (error) {
+        fail(error)
+      }
+    },
+
+    openSpec: async (path, page) => {
+      set({ busy: true, error: null })
+      try {
+        const opened = await api.importSpec(path, page)
+        // The spec's font is the bubbles' font, when this editor has it.
+        const font = opened.page.font
+        if (font && get().options?.fonts.includes(font)) get().setSetting('font', font, false)
+        await openPage(opened, true)
+      } catch (error) {
+        fail(error)
+      }
+    },
+
     exportPage: async () => {
       const slot = get().slots.page
       if (!slot) return
       const { project, number, debug } = get().page
       try {
-        const saved = await api.exportPage(slot.session, project, number, debug)
-        const extra = saved.files.length > 1 ? `, debug files in _debug` : ''
+        // The page itself, and what the editor needs to open it again.
+        const saved = await api.exportPage(slot.session, project, number, debug, get().page, { pins: slot.pins, regions: slot.regions })
+        const extra = (saved.files.length > 1 ? `, debug files in _debug` : '') + (saved.edit ? ', and the page to open again' : '')
         const notes = saved.warnings.length ? ` · ${saved.warnings.join(' · ')}` : ''
         set({ status: `${saved.replaced ? 'Replaced' : 'Saved'} ${saved.path}${extra}${notes}`, warning: saved.warnings.length > 0, error: null })
       } catch (error) {

@@ -48,7 +48,7 @@ export type Shape =
   /** Rubs out what the shapes before it painted. */
   | { type: 'erase'; points: [number, number][]; width: number }
 
-export type RegionKind = 'text' | 'sfx' | 'keepout' | 'censor' | 'mark' | 'tone' | 'lines' | 'frame' | 'voice' | 'card'
+export type RegionKind = 'text' | 'sfx' | 'keepout' | 'censor' | 'mark' | 'tone' | 'lines' | 'frame' | 'voice' | 'card' | 'narration'
 
 /** How a censor area covers the art. */
 export type CensorLook = 'bar' | 'white' | 'mosaic' | 'blur' | 'ghost'
@@ -161,6 +161,22 @@ export interface PageDoc {
   debug: boolean
   /** Images put aside for the page, to put into its panels. */
   tray: PageImage[]
+}
+
+/** A page opened from a file: saved by the editor, or a page of a spec. */
+export interface OpenedPage {
+  page: Partial<PageDoc> & { panels: Record<string, PanelFill> }
+  lettering: { pins: Record<string, Pin>; regions: Region[] }
+  tray: PageImage[]
+  warnings: string[]
+}
+
+/** A page of a spec file in a folder, or why the file could not be read. */
+export interface SpecEntry {
+  path: string
+  file: string
+  page: string | null
+  error: string | null
 }
 
 /** An image of the host's outputs folder, newest first. */
