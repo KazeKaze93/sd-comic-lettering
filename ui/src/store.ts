@@ -2,8 +2,9 @@ import { create } from 'zustand'
 import { api, type NewSession } from './api'
 import { tellHost, type NodeState } from './bridge'
 import { boxOf, bubbleShapes, turned } from './geometry'
+import { applyTemplate, layoutRects, mergePanel, settledView, splitPanel } from './pageLayout'
 import { firstLook, LOOKS } from './regionKinds'
-import type { BubbleTemplate, HostImage, Options, Pin, Region, RegionKind, RegionLook, SectionId, Settings, Shape, Slot, Source, Tool } from './types'
+import type { BubbleTemplate, HostImage, LayoutNode, Options, PageDoc, PanelFill, PanelInfo, Pin, Region, RegionKind, RegionLook, SectionId, Settings, Shape, Slot, Source, Tool } from './types'
 
 const FONT_KEYS = ['font', 'caption_font', 'sfx_font']
 
@@ -50,6 +51,10 @@ interface State {
   /** Whether there is a step to take back, and one to do again. */
   canUndo: boolean
   canRedo: boolean
+  /** The comic page being built, what the server made of its panels, and the panel picked on it. */
+  page: PageDoc
+  pageInfo: PanelInfo[]
+  panel: string | null
 
   start:(embedded: boolean) => Promise<void>
   setSource: (source: Source) => void
@@ -98,6 +103,36 @@ interface State {
   /** Take back the last change of the texts, the look, a place or an area; and do it again. */
   undo: () => void
   redo: () => void
+
+  /** Change the page's paper or layout and build it again. */
+  changePage: (change: Partial<PageDoc>) => void
+  pickPanel: (id: string | null) => void
+  /** Show another part of a panel's image: its middle in source pixels and its zoom. */
+  setPanelView: (id: string, view: Pick<PanelFill, 'cx' | 'cy' | 'zoom'>) => void
+  /** Put an image file into a panel. */
+  fillPanelFile: (id: string, file: Blob, name: string) => Promise<void>
+  /** Put the image the editor was opened with (from txt2img or img2img) into a panel. */
+  fillPanelGeneration: (id: string) => void
+  clearPanel: (id: string) => void
+  useTemplate: (layout: LayoutNode) => void
+  splitPanel: (id: string, axis: 'rows' | 'cols') => void
+  mergePanel: (id: string) => void
+  /** Write the lettered page into the host's outputs/comic-pages/<project>/page_NN.png. */
+  exportPage: () => Promise<void>
+}
+
+/** A new page: the size of a printed comic page, two panels one above the other. */
+const NEW_PAGE: PageDoc = {
+  size: [1600, 2100],
+  margin: 40,
+  gutter: 30,
+  border: 6,
+  background: '#ffffff',
+  layout: { split: 'rows', sizes: [1, 1], children: [{ panel: '1' }, { panel: '2' }] },
+  panels: {},
+  project: 'comic',
+  number: 1,
+  debug: false,
 }
 
 /** What undo goes back to. The texts and the look are the editor's; places and areas are an image's. */
@@ -125,6 +160,9 @@ let opened = 0
 let past: HistoryEntry[] = []
 let future: HistoryEntry[] = []
 let replaying = false // a render caused by undo/redo: never recorded
+// Builds of the page take turns too: one at a time, and the latest change last.
+let composing = false
+let composeAgain = false
 let suppressRecord = false // a render caused by setSource / hostOpened / loadFile: never recorded
 
 /** A value as text with its keys in order, to tell whether two hold the same. */
@@ -243,19 +281,65 @@ export const useStore = create<State>((set, get) => {
     persist()
   }
 
+  /** Build the page again from its layout and images; then letter it as any image. */
+  const compose = async () => {
+    if (composing) {
+      composeAgain = true
+      return
+    }
+    composing = true
+    set({ busy: true, error: null })
+    let warnings: string[] = []
+    try {
+      const held = get().slots.page
+      const result = await api.composePage(held?.session ?? null, get().page)
+      warnings = result.warnings
+      set((state) => {
+        const slot = state.slots.page
+        const base = slot && slot.session === result.session ? slot : slotOf(result)
+        const panels = { ...state.page.panels }
+        // An image the server no longer has: the panel is empty now, and says so.
+        for (const id of result.missing) delete panels[id]
+        return {
+          busy: false,
+          pageInfo: result.panels,
+          page: result.missing.length ? { ...state.page, panels } : state.page,
+          slots: { ...state.slots, page: { ...base, width: result.width, height: result.height, revision: result.revision, applied: '' } },
+        }
+      })
+      if (get().source === 'page') await get().render({ record: false })
+    } catch (error) {
+      fail(error)
+    } finally {
+      composing = false
+      if (warnings.length)
+        set((state) => ({ status: [state.status, ...warnings].filter(Boolean).join(' · '), warning: true }))
+      if (composeAgain) {
+        composeAgain = false
+        void compose()
+      }
+    }
+  }
+
+  /** A page change: kept, then the page is built again. */
+  const changePageDoc = (change: Partial<PageDoc>) => {
+    set((state) => ({ page: { ...state.page, ...change } }))
+    void compose()
+  }
+
   return {
     options: null,
     embedded: false,
     comfy: false,
     source: 'own',
-    slots: { generation: null, own: null },
+    slots: { generation: null, own: null, page: null },
     hostImage: null,
     text: '',
     caption: '',
     sfx: '',
     settings: {},
     auto: false,
-    open: { bubbles: true, caption: false, sfx: false, areas: false, all: false, auto: false },
+    open: { page: true, bubbles: true, caption: false, sfx: false, areas: false, all: false, auto: false },
     showOriginal: false,
     showFrames: true,
     selected: null,
@@ -274,6 +358,9 @@ export const useStore = create<State>((set, get) => {
     error: null,
     canUndo: false,
     canRedo: false,
+    page: NEW_PAGE,
+    pageInfo: [],
+    panel: null,
 
     start:async (embedded) => {
       try {
@@ -297,7 +384,21 @@ export const useStore = create<State>((set, get) => {
 
     setSource: (source) => {
       const slot = get().slots[source]
-      set({ source, error: null, status: slot?.status ?? '', warning: slot?.warning ?? false })
+      set((state) => ({
+        source,
+        error: null,
+        status: slot?.status ?? '',
+        warning: slot?.warning ?? false,
+        // A page opens on its panels; the panels tool is the page's alone.
+        tool: source === 'page' ? 'panels' : state.tool === 'panels' ? 'off' : state.tool,
+        selected: null,
+        region: null,
+        open: source === 'page' ? { ...state.open, page: true } : state.open,
+      }))
+      if (source === 'page' && !slot) {
+        void compose()
+        return
+      }
       void get().render({ record: false })
     },
 
@@ -447,7 +548,13 @@ export const useStore = create<State>((set, get) => {
 
     // A drawing tool taken up, or an area picked: the part of the panel that goes with them unfolds.
     // A drag of an area under way has no end to wait for once the tool changes: its picture goes with it.
-    setTool: (tool) => set((state) => ({ tool, selected: null, nudge: null, open: tool === 'off' ? state.open : { ...state.open, areas: true } })),
+    setTool: (tool) =>
+      set((state) => ({
+        tool,
+        selected: null,
+        nudge: null,
+        open: tool === 'off' ? state.open : tool === 'panels' ? { ...state.open, page: true } : { ...state.open, areas: true },
+      })),
     setBrush: (brush) => set({ brush }),
     pickRegion: (id) => set((state) => ({ region: id, open: id === null ? state.open : { ...state.open, areas: true } })),
     setNudge: (nudge) => set({ nudge }),
@@ -726,12 +833,109 @@ export const useStore = create<State>((set, get) => {
     },
 
     save: async () => {
+      if (get().source === 'page') {
+        await get().exportPage()
+        return
+      }
       const slot = get().slots[get().source]
       if (!slot) return
       try {
         // Saved the way the host saves a generation of the tab the editor was opened from.
         const saved = await api.save(slot.session, get().hostImage?.tab ?? 'txt2img')
         set({ status: `Saved to ${saved.path}`, warning: false, error: null })
+      } catch (error) {
+        fail(error)
+      }
+    },
+
+    changePage: (change) => changePageDoc(change),
+
+    pickPanel: (id) => set({ panel: id }),
+
+    setPanelView: (id, view) => {
+      const { page } = get()
+      const fill = page.panels[id]
+      const rect = layoutRects(page).rects[id]
+      if (!fill || !rect) return
+      const settled = settledView([fill.width, fill.height], [rect[2] - rect[0], rect[3] - rect[1]], view)
+      changePageDoc({ panels: { ...page.panels, [id]: { ...fill, ...settled } } })
+    },
+
+    fillPanelFile: async (id, file, name) => {
+      set({ busy: true, error: null, panel: id })
+      try {
+        const created = await api.upload(file, name)
+        set({ busy: false })
+        changePageDoc({
+          panels: { ...get().page.panels, [id]: { session: created.session, width: created.width, height: created.height, name } },
+        })
+      } catch (error) {
+        fail(error)
+      }
+    },
+
+    fillPanelGeneration: (id) => {
+      const slot = get().slots.generation
+      if (!slot) {
+        set({ error: 'There is no image from txt2img or img2img yet: open the editor from a generated image first.' })
+        return
+      }
+      set({ panel: id })
+      changePageDoc({
+        panels: { ...get().page.panels, [id]: { session: slot.session, width: slot.width, height: slot.height, name: 'generation' } },
+      })
+    },
+
+    clearPanel: (id) => {
+      const panels = { ...get().page.panels }
+      delete panels[id]
+      changePageDoc({ panels })
+    },
+
+    useTemplate: (layout) => {
+      const { page } = get()
+      const next = applyTemplate(page.layout, page.panels, layout)
+      set({ panel: null })
+      changePageDoc(next)
+    },
+
+    splitPanel: (id, axis) => {
+      const { page } = get()
+      const done = splitPanel(page.layout, id, axis)
+      if (!done) return
+      // The panel keeps its view (fitted to its new shape); the new half shows the same image from its middle.
+      const panels = { ...page.panels }
+      const fill = panels[id]
+      if (fill) panels[done.added] = { ...fill, cx: undefined, cy: undefined, zoom: undefined }
+      set({ panel: id })
+      changePageDoc({ layout: done.layout, panels })
+    },
+
+    mergePanel: (id) => {
+      const { page } = get()
+      const done = mergePanel(page.layout, id)
+      if ('error' in done) {
+        set({ error: done.error })
+        return
+      }
+      const panels = { ...page.panels }
+      // The joined panel keeps its own image; an empty one takes its neighbour's.
+      const fill = panels[id] ?? panels[done.removed]
+      delete panels[done.removed]
+      if (fill) panels[id] = { ...fill, cx: undefined, cy: undefined, zoom: undefined }
+      set({ panel: id })
+      changePageDoc({ layout: done.layout, panels })
+    },
+
+    exportPage: async () => {
+      const slot = get().slots.page
+      if (!slot) return
+      const { project, number, debug } = get().page
+      try {
+        const saved = await api.exportPage(slot.session, project, number, debug)
+        const extra = saved.files.length > 1 ? `, debug files in _debug` : ''
+        const notes = saved.warnings.length ? ` · ${saved.warnings.join(' · ')}` : ''
+        set({ status: `${saved.replaced ? 'Replaced' : 'Saved'} ${saved.path}${extra}${notes}`, warning: saved.warnings.length > 0, error: null })
       } catch (error) {
         fail(error)
       }

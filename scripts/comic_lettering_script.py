@@ -37,8 +37,18 @@ def save_like_host(image, parameters, tab):
     return os.path.abspath(path or folder)
 
 
+def outputs_folder():
+    """The host's output folder (outputs/ of the webui): comic pages are exported into it."""
+    try:
+        from modules.paths_internal import default_output_dir
+        return os.path.abspath(default_output_dir)
+    except ImportError:  # an older host
+        from modules import paths
+        return os.path.abspath(os.path.join(getattr(paths, "data_path", "."), "outputs"))
+
+
 def register(_demo, app):
-    web.register(app, save_like_host)
+    web.register(app, save_like_host, outputs_folder())
 
 
 script_callbacks.on_app_started(register)

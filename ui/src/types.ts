@@ -80,7 +80,7 @@ export interface Region {
   color?: string
 }
 
-export type Tool = 'off' | 'bubble' | 'brush' | 'eraser'
+export type Tool = 'off' | 'bubble' | 'brush' | 'eraser' | 'panels'
 
 export type BubbleShape = 'oval' | 'box' | 'cloud' | 'burst' | 'thought' | 'wavy' | 'jagged' | 'drip' | 'torn' | 'message' | 'soft' | 'label'
 export type BubbleTail = 'none' | 'down-left' | 'down' | 'down-right' | 'left' | 'right' | 'up-left' | 'up' | 'up-right'
@@ -114,9 +114,60 @@ export interface RenderResult {
   bubbles: [number, number, number, number][]
 }
 
-export type Source = 'generation' | 'own'
+export type Source = 'generation' | 'own' | 'page'
 /** The parts of the side panel that fold. */
-export type SectionId = 'bubbles' | 'caption' | 'sfx' | 'areas' | 'all' | 'auto'
+export type SectionId = 'page' | 'bubbles' | 'caption' | 'sfx' | 'areas' | 'all' | 'auto'
+
+/** How a comic page is cut: a panel, or a split of its room into rows (one above the other) or
+ * columns (side by side), with a weight for each part. The parts always fill the split. */
+export type LayoutNode = { panel: string } | { split: 'rows' | 'cols'; sizes: number[]; children: LayoutNode[] }
+
+/** The image a panel shows, and which part of it: the middle in source pixels and a zoom, 1
+ * being the largest crop of the panel's shape. Left out, the middle of the image at zoom 1. */
+export interface PanelFill {
+  session: string
+  width: number
+  height: number
+  name: string
+  cx?: number
+  cy?: number
+  zoom?: number
+}
+
+/** A comic page being built: its paper, how it is cut, what each panel shows, and where it is exported. */
+export interface PageDoc {
+  size: [number, number]
+  margin: number
+  gutter: number
+  border: number
+  background: string
+  layout: LayoutNode
+  panels: Record<string, PanelFill>
+  project: string
+  number: number
+  /** Export the grid, the crops and report.json too, into a _debug folder. */
+  debug: boolean
+}
+
+/** What the server made of one panel of the page. */
+export interface PanelInfo {
+  id: string
+  rect: [number, number, number, number]
+  crop: [number, number, number, number] | null
+  upscale: number | null
+  empty: boolean
+  source: string | null
+}
+
+export interface PageResult {
+  session: string
+  width: number
+  height: number
+  revision: number
+  panels: PanelInfo[]
+  missing: string[]
+  warnings: string[]
+}
 
 /** An image being lettered and what the server last made of it. */
 export interface Slot {
@@ -138,6 +189,8 @@ export interface Slot {
   regions: Region[]
   /** Which image of which generation this is, when the host knows; an image opened again keeps its slot. */
   origin?: string
+  /** A comic page: counts the times the page itself (not its lettering) was built, so its picture is fetched again. */
+  revision?: number
 }
 
 /** What the host page tells the editor about the image in its gallery. */

@@ -4,7 +4,20 @@ import type { Tool } from '../types'
 import { Icon } from './controls'
 
 /** The tools as a paint program shows them: an icon each, with the key that picks it. */
-const TOOLS: { value: Tool; name: string; key: string; does: string; icon: ReactNode }[] = [
+const TOOLS: { value: Tool; name: string; key: string; does: string; icon: ReactNode; page?: boolean }[] = [
+  {
+    value: 'panels',
+    name: 'Panels',
+    key: 'G',
+    does: 'pick a panel, drag its image, zoom with the wheel, drag the gutters',
+    page: true,
+    icon: (
+      <>
+        <rect x="2" y="2" width="12" height="12" rx="0.5" />
+        <path d="M2 7.5h12M8.5 7.5V14" />
+      </>
+    ),
+  },
   {
     value: 'off',
     name: 'Arrow',
@@ -53,10 +66,11 @@ export function ToolRail() {
   const tool = useStore((state) => state.tool)
   const picked = useStore((state) => state.region)
   const hasImage = useStore((state) => state.slots[state.source] !== null)
+  const onPage = useStore((state) => state.source === 'page')
   const { setTool, pickRegion } = useStore.getState()
   return (
     <nav aria-label="Tools" className="flex w-12 shrink-0 flex-col items-center gap-1.5 border-r border-cl-border bg-cl-surface pt-2.5">
-      {TOOLS.map((entry) => {
+      {TOOLS.filter((entry) => !entry.page || onPage).map((entry) => {
         const label = `${entry.name} (${entry.key}): ${entry.does}`
         return (
           <button

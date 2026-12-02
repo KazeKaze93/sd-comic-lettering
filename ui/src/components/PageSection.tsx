@@ -1,0 +1,262 @@
+import { useRef, useState } from 'react'
+import { layoutRects, MAX_ZOOM, PAGE_PRESETS, readingOrder, TEMPLATES, UPSCALE_WARN, viewCrop } from '../pageLayout'
+import { useStore } from '../store'
+import type { LayoutNode, PageDoc } from '../types'
+import { Button, Icon, Label, Section, Select, Slider, Toggle } from './controls'
+
+/** A template drawn small: its panels as boxes on a page. */
+function TemplateIcon({ layout }: { layout: LayoutNode }) {
+  const { rects } = layoutRects({ layout, size: [32, 42], margin: 2, gutter: 2 })
+  return (
+    <svg viewBox="0 0 32 42" width="26" height="34" aria-hidden="true">
+      {Object.values(rects).map((rect, index) => (
+        <rect
+          key={index}
+          x={rect[0]}
+          y={rect[1]}
+          width={rect[2] - rect[0]}
+          height={rect[3] - rect[1]}
+          fill="currentColor"
+          fillOpacity={0.18}
+          stroke="currentColor"
+          strokeWidth={1}
+        />
+      ))}
+    </svg>
+  )
+}
+
+const FIELD = 'h-7 w-full rounded border border-cl-border bg-cl-raised px-2 text-xs text-cl-text'
+
+/** A number typed in, kept on Enter or when the field is left. */
+function NumberField({ label, value, min, max, onCommit }: { label: string; value: number; min: number; max: number; onCommit: (value: number) => void }) {
+  const [text, setText] = useState<string | null>(null)
+  const commit = () => {
+    if (text === null) return
+    const parsed = Math.round(Number(text))
+    setText(null)
+    if (!Number.isNaN(parsed)) onCommit(Math.min(max, Math.max(min, parsed)))
+  }
+  return (
+    <label className="flex min-w-0 flex-col gap-0.5">
+      <Label>{label}</Label>
+      <input
+        type="number"
+        min={min}
+        max={max}
+        value={text ?? String(value)}
+        onChange={(event) => setText(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') commit()
+        }}
+        className={FIELD}
+      />
+    </label>
+  )
+}
+
+/** The comic page: its paper, how it is cut, the picked panel's image, and where the page is saved. */
+export function PageSection() {
+  const page = useStore((state) => state.page)
+  const picked = useStore((state) => state.panel)
+  const open = useStore((state) => state.open.page)
+  const hasGeneration = useStore((state) => state.slots.generation !== null)
+  const embedded = useStore((state) => state.embedded)
+  const store = useStore.getState()
+  const file = useRef<HTMLInputElement>(null)
+  // The paper's numbers while a slider moves: the page is built when it is let go.
+  const [draft, setDraft] = useState<Partial<PageDoc>>({})
+  const [project, setProject] = useState<string | null>(null)
+  const [zoom, setZoom] = useState<number | null>(null)
+
+  const ids = readingOrder(layoutRects(page).rects, page.gutter)
+  const number = picked ? ids.indexOf(picked) + 1 : 0
+  const fill = picked ? page.panels[picked] : undefined
+  const rect = picked ? layoutRects(page).rects[picked] : undefined
+  let upscale: number | null = null
+  if (fill && rect) {
+    const crop = viewCrop([fill.width, fill.height], [rect[2] - rect[0], rect[3] - rect[1]], fill)
+    upscale = (rect[2] - rect[0]) / (crop[2] - crop[0])
+  }
+  const preset = PAGE_PRESETS.find((entry) => entry.size[0] === page.size[0] && entry.size[1] === page.size[1])
+  const paper = (key: 'margin' | 'gutter' | 'border', label: string, max: number) => (
+    <Slider
+      label={label}
+      value={draft[key] ?? page[key]}
+      min={0}
+      max={max}
+      step={1}
+      onChange={(value) => setDraft({ ...draft, [key]: value })}
+      onCommit={() => {
+        if (draft[key] !== undefined && draft[key] !== page[key]) store.changePage({ [key]: draft[key] })
+        setDraft({})
+      }}
+    />
+  )
+
+  return (
+    <Section
+      id="cl-page"
+      title="Page"
+      summary={`${ids.length} ${ids.length === 1 ? 'panel' : 'panels'} · ${page.size[0]} × ${page.size[1]}`}
+      open={open}
+      onToggle={(value) => store.setOpen('page', value)}
+    >
+      <div className="grid grid-cols-2 gap-2">
+        <Select
+          label="Size"
+          value={preset?.label ?? `${page.size[0]} × ${page.size[1]}`}
+          options={PAGE_PRESETS.map((entry) => entry.label)}
+          onChange={(label) => {
+            const next = PAGE_PRESETS.find((entry) => entry.label === label)
+            if (next) store.changePage({ size: next.size })
+          }}
+        />
+        <label className="flex min-w-0 flex-col gap-0.5">
+          <Label>Background</Label>
+          <span className="flex h-7 items-center gap-2">
+            <input
+              type="color"
+              value={page.background}
+              aria-label="Page background color"
+              // The picker reports every move; the page is built once it is closed.
+              onChange={(event) => setDraft({ ...draft, background: event.target.value })}
+              onBlur={() => {
+                if (draft.background && draft.background !== page.background) store.changePage({ background: draft.background })
+                setDraft({})
+              }}
+              className="cl-swatch h-[22px] w-[22px] cursor-pointer rounded border border-cl-border bg-transparent p-0"
+            />
+            <span className="text-[11px] text-cl-muted">{draft.background ?? page.background}</span>
+          </span>
+        </label>
+      </div>
+      {paper('margin', 'Margin', 200)}
+      {paper('gutter', 'Gutter', 120)}
+      {paper('border', 'Panel border', 20)}
+
+      <div className="mt-1 text-[11px] uppercase tracking-wide text-cl-muted">Layout</div>
+      <div className="grid grid-cols-6 gap-1">
+        {TEMPLATES.map((template) => (
+          <button
+            key={template.id}
+            type="button"
+            title={`${template.name}: the images stay, in reading order`}
+            aria-label={template.name}
+            onClick={() => store.useTemplate(template.layout)}
+            className="flex h-11 items-center justify-center rounded border border-cl-border bg-cl-raised text-cl-muted hover:border-cl-muted hover:text-cl-text"
+          >
+            <TemplateIcon layout={template.layout} />
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-1 text-[11px] uppercase tracking-wide text-cl-muted">{picked ? `Panel ${number}` : 'Panel'}</div>
+      {!picked && <p className="text-[11px] leading-snug text-cl-muted">Click a panel on the page to pick it. Drag its image to move it, use the wheel to zoom, drag a gutter to resize.</p>}
+      {picked && (
+        <>
+          <div className="grid grid-cols-2 gap-1.5">
+            <Button onClick={() => store.splitPanel(picked, 'cols')} title="Cut this panel in two, side by side">
+              <Icon>
+                <rect x="2" y="3" width="12" height="10" />
+                <path d="M8 3v10" />
+              </Icon>
+              Split side by side
+            </Button>
+            <Button onClick={() => store.splitPanel(picked, 'rows')} title="Cut this panel in two, one above the other">
+              <Icon>
+                <rect x="2" y="3" width="12" height="10" />
+                <path d="M2 8h12" />
+              </Icon>
+              Split top and bottom
+            </Button>
+            <Button onClick={() => store.mergePanel(picked)} title="Join this panel with the one next to it">
+              <Icon>
+                <rect x="2" y="3" width="12" height="10" />
+                <path d="M6 8h4M8.5 6.5L10 8l-1.5 1.5" />
+              </Icon>
+              Join with next
+            </Button>
+            <Button disabled={!fill} onClick={() => store.clearPanel(picked)} title="Take the image out of this panel">
+              Remove image
+            </Button>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {embedded && (
+              <Button
+                disabled={!hasGeneration}
+                onClick={() => store.fillPanelGeneration(picked)}
+                title={hasGeneration ? 'Put the image the editor was opened with (txt2img or img2img) into this panel' : 'Open the editor from a generated image first'}
+              >
+                Generated image
+              </Button>
+            )}
+            <Button onClick={() => file.current?.click()} title="Put an image file into this panel; you can also drop one on the panel">
+              Upload…
+            </Button>
+            <input
+              ref={file}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(event) => {
+                const chosen = event.target.files?.[0]
+                if (chosen) void store.fillPanelFile(picked, chosen, chosen.name)
+                event.target.value = ''
+              }}
+            />
+          </div>
+          {fill && (
+            <>
+              <Slider
+                label="Zoom"
+                hint="1 shows as much of the image as the panel's shape allows; the wheel on the panel zooms too"
+                value={Math.round((zoom ?? fill.zoom ?? 1) * 100) / 100}
+                min={1}
+                max={MAX_ZOOM}
+                step={0.05}
+                onChange={setZoom}
+                onCommit={() => {
+                  if (zoom !== null) store.setPanelView(picked, { cx: fill.cx, cy: fill.cy, zoom })
+                  setZoom(null)
+                }}
+              />
+              <p className={`text-[11px] leading-snug ${upscale !== null && upscale > UPSCALE_WARN ? 'text-cl-warning' : 'text-cl-muted'}`}>
+                {fill.name}, {fill.width} × {fill.height}. Upscale {upscale?.toFixed(2)}x
+                {upscale !== null && upscale > UPSCALE_WARN ? ': above 1.5x the panel looks soft. Zoom out or use a larger image.' : '.'}
+              </p>
+            </>
+          )}
+        </>
+      )}
+
+      <div className="mt-1 text-[11px] uppercase tracking-wide text-cl-muted">Save</div>
+      <div className="grid grid-cols-[minmax(0,1fr)_72px] gap-2">
+        <label className="flex min-w-0 flex-col gap-0.5">
+          <Label>Project</Label>
+          <input
+            type="text"
+            value={project ?? page.project}
+            spellCheck={false}
+            onChange={(event) => setProject(event.target.value)}
+            onBlur={() => {
+              if (project !== null && project.trim() && project !== page.project) useStore.setState({ page: { ...page, project: project.trim() } })
+              setProject(null)
+            }}
+            className={FIELD}
+          />
+        </label>
+        <NumberField label="Page" value={page.number} min={1} max={999} onCommit={(value) => useStore.setState({ page: { ...useStore.getState().page, number: value } })} />
+      </div>
+      <Toggle
+        checked={page.debug}
+        onChange={(value) => useStore.setState({ page: { ...useStore.getState().page, debug: value } })}
+        label="Debug files (grid, crops, report.json) in _debug"
+      />
+      <p className="text-[11px] leading-snug text-cl-muted">
+        Save writes outputs/comic-pages/{(project ?? page.project).replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'comic'}/page_{String(page.number).padStart(2, '0')}.png, replacing a page of that number.
+      </p>
+    </Section>
+  )
+}

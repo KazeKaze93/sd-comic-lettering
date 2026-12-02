@@ -413,11 +413,26 @@ What differs from the web UI family:
 | **Batches** | The editor shows the first image; the layout goes onto all of them. |
 | **`show_numbers`** | A node-only switch: draws each bubble's number instead of text, to see the reading order without opening the editor. |
 
+## Comic pages in the editor
+
+Pick **Comic page** in the source list at the top of the editor. The page starts at 1600 × 2100 with two panels; the single-image modes are not changed by it.
+
+| What | How |
+|---|---|
+| **Paper** | Page › Size, Margin, Gutter, Panel border, Background. |
+| **Layout** | Page › Layout: one to four panels in rows, columns, or with a tall panel on the left or right. The images stay, in reading order. |
+| **Cut by hand** | With the **Panels** tool (G), click a panel, then *Split side by side*, *Split top and bottom* or *Join with next*. Drag a gutter to give one panel room from its neighbour; the panels always fill the page. |
+| **Images** | *Generated image* puts the image the editor was opened with (from txt2img or img2img) into the picked panel; *Upload…* takes a file; or drop an image file on a panel. |
+| **Crop** | Drag a panel's image to move it, use the wheel to zoom. The badge shows the upscale (panel pixels per source pixel); above 1.5x it turns yellow and says *soft*. |
+| **Save** | Writes `outputs/comic-pages/<project>/page_NN.png` (project and number in Page), replacing a page of that number. *Debug files* adds the numbered grid, the crops on each source and `page_NN.report.json` in a `_debug` folder. |
+
+Panels are numbered as a reader reads them: by their top edge, then left to right.
+
 ## Pages from several crops
 
 `python -m comic_lettering.page` builds a whole comic page from a text spec: the page is cut into rows and panels, each panel shows a crop of a source image, and each panel carries its texts: narration (`caption`), an off-screen speaker (`voice`), speech with a tail (`bubble`), sound effects (`sfx`) and application forms (`card`). All coordinates are pixels of the original source image, so a new layout keeps the crops, tails and protected areas where they were. Where each text goes, its size, font and shape are decided by the composer; the spec only hints.
 
-**Command line only, and experimental.** There is no tab for it in the WebUI and no ComfyUI node yet, and the spec format may still change.
+**Command line, experimental.** The editor's Comic page mode (above) uses the same layout and crop code; the spec format may still change.
 
 ```
 # settings above the first PAGE are defaults for every page: one font for the whole book

@@ -31,6 +31,8 @@ try:
 except ImportError:  # imported outside ComfyUI (tests): the node works, the editor has no server
     PromptServer = None
 if PromptServer is not None and getattr(PromptServer, "instance", None) is not None:
-    web.register_aiohttp(PromptServer.instance.routes, save_like_comfy)
+    import folder_paths
+
+    web.register_aiohttp(PromptServer.instance.routes, save_like_comfy, folder_paths.get_output_directory())
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]

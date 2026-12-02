@@ -21,6 +21,7 @@ from .core import PLACEMENTS, arrange, draw, has_alpha, upright
 from .fonts import font_names, list_fonts
 from .render import BUBBLE_SHAPES, BUBBLE_THEMES, EXTRAS, MOODS, PALETTES, TAILS, Style, symbol_tile
 from .render import SYMBOLS as MARK_SHAPES
+from . import page as pages
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SETTINGS_FILE = os.path.join(BASE_DIR, "user_settings.json")
@@ -149,7 +150,7 @@ AUTO_KEY = "_auto"
 
 _lock = threading.Lock()
 _sessions = OrderedDict()  # type: OrderedDict
-MAX_SESSIONS = 6
+MAX_SESSIONS = 6  # images kept besides a page's own and the ones its panels show
 # The images of the last generation before any lettering, per tab ("txt2img", "img2img").
 LAST_CLEAN = {}  # type: Dict[str, List[Image.Image]]
 # Counts the generations per tab, so the page can tell an image it already has from a new one.
@@ -315,9 +316,19 @@ def new_session(image, name=""):
                "rendering": threading.Lock()}  # one render of this image at a time, see render_session
     with _lock:
         _sessions[session["id"]] = session
-        while len(_sessions) > MAX_SESSIONS:
-            _sessions.popitem(last=False)
+        _forget_old()
     return session
+
+
+def _forget_old():
+    """Drop the oldest images past MAX_SESSIONS. A page, and the images its panels show, stay:
+    the page is drawn from them again on every change. Called with _lock held."""
+    held = set()
+    for kept in _sessions.values():
+        held |= kept.get("holds", set())
+    free = [key for key in _sessions if key not in held]
+    while len(free) > MAX_SESSIONS:
+        _sessions.pop(free.pop(0), None)
 
 
 def get_session(session_id):
@@ -383,6 +394,145 @@ def save_session(session, folder):
         extra.add_text("parameters", session["parameters"])
     image.save(path, "PNG", pnginfo=extra)
     return path
+
+
+# ---------------------------------------------------------------- pages
+
+PAGE_PRESETS = {"1600x2100": [1600, 2100], "1600x2040": [1600, 2040], "1200x1700": [1200, 1700], "2100x1600": [2100, 1600]}
+
+
+def _number(value, default, low, high):
+    try:
+        number = int(round(float(value)))
+    except (TypeError, ValueError):
+        return default
+    return min(high, max(low, number))
+
+
+def compose_page_session(body):
+    """Build a page from its layout and the images its panels show, as a session that is lettered
+    like any image. Returns the session and what the page needs to know of each panel."""
+    spec = body.get("page") if isinstance(body.get("page"), dict) else {}
+    size = spec.get("size") if isinstance(spec.get("size"), list) and len(spec["size"]) == 2 else [1600, 2100]
+    size = [_number(size[0], 1600, 256, 8000), _number(size[1], 2100, 256, 8000)]
+    margin = _number(spec.get("margin"), pages.MARGIN, 0, 1000)
+    gutter = _number(spec.get("gutter"), pages.GUTTER, 0, 500)
+    border = _number(spec.get("border"), pages.BORDER, 0, 60)
+    background = str(spec.get("background") or pages.BACKGROUND)
+    border_color = str(spec.get("border_color") or pages.BORDER_COLOR)
+    layout = spec.get("layout") or {"panel": "1"}
+    rects = pages.layout_rects(layout, size, margin, gutter)
+    fills = spec.get("panels") if isinstance(spec.get("panels"), dict) else {}
+    panels, holds, sources, missing = [], set(), {}, []
+    # Numbered and listed as a reader reads them, the way the editor numbers them.
+    order = pages.reading_order(rects, gutter)
+    for ident in order:
+        fill = fills.get(ident) if isinstance(fills.get(ident), dict) else {}
+        source = get_session(str(fill.get("session") or "")) if fill.get("session") else None
+        if fill.get("session") and source is None:
+            missing.append(ident)
+        if source is not None:
+            holds.add(source["id"])
+            sources[ident] = source
+        view = {key: fill.get(key) for key in ("cx", "cy", "zoom") if isinstance(fill.get(key), (int, float))}
+        panels.append({"id": ident, "number": order.index(ident) + 1, "rect": rects[ident],
+                       "image": source["image"] if source else None, "view": view})
+    image, laid = pages.compose_panels(size, panels, background, border, border_color)
+    for entry in laid:
+        source = sources.get(entry["id"])
+        entry["source"] = source["id"] if source else None
+        entry["name"] = (source["name"] or "image") if source else None
+    page_info = {"size": size, "panels": laid}
+    session = get_session(str(body.get("session") or ""))
+    if session is None or "page" not in session:
+        session = new_session(image, "page")
+    else:
+        # The new page replaces the old one in its session, so what was lettered on it stays and is
+        # drawn again; a render of the old page under way finishes first.
+        with session["rendering"]:
+            with _lock:
+                session["image"] = image
+                session["result"] = None
+                session["png"] = {}
+                session["version"] += 1
+    with _lock:
+        session["page"] = page_info
+        session["holds"] = holds | {session["id"]}
+        session["revision"] = session.get("revision", 0) + 1
+        _forget_old()
+    warnings = [note for entry in laid for note in entry["warnings"]]
+    warnings += ["panel %d: its image is gone from memory, load it again" % (order.index(ident) + 1) for ident in missing]
+    return session, {"session": session["id"], "width": size[0], "height": size[1], "revision": session["revision"],
+                     "panels": [{key: entry[key] for key in ("id", "number", "rect", "crop", "upscale", "empty", "source")}
+                                for entry in laid],
+                     "missing": missing, "warnings": warnings}
+
+
+def answer_page_compose(body):
+    try:
+        return 200, compose_page_session(body)[1]
+    except pages.SpecError as error:
+        return 400, {"error": str(error)}
+    except Exception as error:  # report it on the page instead of a bare 500
+        return 500, {"error": "%s: %s" % (type(error).__name__, error)}
+
+
+def _slug(text, default):
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(text or "")).strip("_")[:60]
+    return slug or default
+
+
+def export_page(session, root, project, number, debug=False):
+    """Write a page into <root>/comic-pages/<project>/page_NN.png, replacing a page of that
+    number; with debug, also the grid, the crops and report.json into a _debug folder there."""
+    folder = os.path.join(root, "comic-pages", _slug(project, "comic"))
+    os.makedirs(folder, exist_ok=True)
+    name = "page_%02d" % number
+    path = os.path.normpath(os.path.join(folder, name + ".png"))
+    replaced = os.path.isfile(path)
+    (session["result"] or session["image"]).save(path, "PNG")
+    files = [path]
+    info = session.get("page") or {"size": [session["image"].width, session["image"].height], "panels": []}
+    warnings = [note for entry in info["panels"] for note in entry["warnings"]]
+    warnings += ["panel %d is empty" % entry["number"] for entry in info["panels"] if entry["empty"]]
+    if debug:
+        debug_dir = os.path.join(folder, "_debug")
+        os.makedirs(debug_dir, exist_ok=True)
+        held = []
+        for entry in info["panels"]:
+            source = get_session(entry["source"] or "") if entry["source"] else None
+            held.append(dict(entry, image=source["image"] if source else None,
+                             name=_slug(os.path.splitext(entry["name"] or "")[0], "image")))
+        grid, crops = pages.page_debug(info["size"], held)
+        grid_path = os.path.join(debug_dir, name + "_grid.png")
+        grid.save(grid_path)
+        files.append(grid_path)
+        for source_name, shown in crops.items():
+            crop_path = os.path.join(debug_dir, "%s_%s_crops.png" % (name, source_name))
+            shown.save(crop_path)
+            files.append(crop_path)
+        report = {"page": number, "file": path, "size": info["size"],
+                  "panels": [{key: entry[key] for key in ("number", "id", "rect", "crop", "upscale", "empty", "name")}
+                             for entry in info["panels"]],
+                  "warnings": warnings}
+        report_path = os.path.join(debug_dir, name + ".report.json")
+        with io.open(report_path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(report, indent=2, ensure_ascii=False))
+        files.append(report_path)
+    return {"path": path, "replaced": replaced, "files": [os.path.normpath(f) for f in files], "warnings": warnings}
+
+
+def answer_page_export(body, root):
+    session = get_session(str(body.get("session") or ""))
+    if session is None:
+        return 404, {"error": GONE}
+    if "page" not in session:
+        return 400, {"error": "This image is not a page."}
+    try:
+        return 200, export_page(session, root or os.path.join(BASE_DIR, "outputs"), body.get("project"),
+                                _number(body.get("number"), 1, 1, 999), bool(body.get("debug")))
+    except Exception as error:
+        return 500, {"error": "Could not export the page: %s" % error}
 
 
 def result_image(session_id):
@@ -505,11 +655,12 @@ def answer_save(body, saver, tab):
     return 200, {"path": os.path.normpath(str(path))}
 
 
-def register(app, saver=None):
+def register(app, saver=None, outputs=None):
     """Add the routes to the FastAPI app of an A1111-family host.
 
     saver(image, parameters, tab) saves an image the way the host saves its own and returns
     the file's path. Without one, images go into a "saved" folder beside this package.
+    outputs: the host's output folder; pages are exported into its comic-pages folder.
     """
     from fastapi import Request
     from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
@@ -566,8 +717,16 @@ def register(app, saver=None):
         tab = "img2img" if body.get("tab") == "img2img" else "txt2img"
         return reply(await run_in_threadpool(answer_save, body, saver, tab))
 
+    @app.post("/comic_lettering/page/compose")
+    async def page_compose(request: Request):
+        return reply(await run_in_threadpool(answer_page_compose, await request.json()))
 
-def register_aiohttp(routes, saver=None):
+    @app.post("/comic_lettering/page/export")
+    async def page_export(request: Request):
+        return reply(await run_in_threadpool(answer_page_export, await request.json(), outputs))
+
+
+def register_aiohttp(routes, saver=None, outputs=None):
     """Add the same routes to an aiohttp route table: ComfyUI's PromptServer.instance.routes.
 
     The page's files are served from ui/dist by a route of their own, so they are not in the
@@ -652,3 +811,11 @@ def register_aiohttp(routes, saver=None):
     async def save(request):
         body = await body_of(request)
         return reply(await threaded(answer_save, body, saver, str(body.get("tab") or "")))
+
+    @routes.post("/comic_lettering/page/compose")
+    async def page_compose(request):
+        return reply(await threaded(answer_page_compose, await body_of(request)))
+
+    @routes.post("/comic_lettering/page/export")
+    async def page_export(request):
+        return reply(await threaded(answer_page_export, await body_of(request), outputs))

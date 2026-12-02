@@ -10,10 +10,11 @@ import type { Source, Tool } from './types'
 const SOURCES: { value: Source; label: string }[] = [
   { value: 'generation', label: 'From generation' },
   { value: 'own', label: 'Own image' },
+  { value: 'page', label: 'Comic page' },
 ]
 
 /** The keys that pick a tool, by their place on the keyboard: they work in any layout. */
-const TOOL_KEYS: Record<string, Tool> = { KeyV: 'off', KeyB: 'bubble', KeyP: 'brush', KeyE: 'eraser' }
+const TOOL_KEYS: Record<string, Tool> = { KeyV: 'off', KeyB: 'bubble', KeyP: 'brush', KeyE: 'eraser', KeyG: 'panels' }
 
 // Text entry keeps Escape for itself: the first Esc leaves the field (its onBlur applies the text), the next one closes the editor.
 const TEXT_INPUT_TYPES = new Set(['text', 'number', 'search', ''])
@@ -63,22 +64,23 @@ function TopBar() {
   const canRedo = useStore((state) => state.canRedo)
   const { setSource, setShowOriginal, setShowFrames, save, undo, redo } = useStore.getState()
   const sourceLabel = SOURCES.find((entry) => entry.value === source)?.label ?? ''
+  // Without a host there is no generation to take an image from.
+  const sources = SOURCES.filter((entry) => embedded || entry.value !== 'generation')
+  const onPage = source === 'page'
   return (
     <header className="flex shrink-0 items-center gap-2 border-b border-cl-border bg-cl-surface px-3 py-2">
       <span className="text-sm font-medium">Comic Lettering</span>
-      {embedded && (
-        <div className="ml-2 w-40">
-          <Select
-            ariaLabel="Image source"
-            value={sourceLabel}
-            options={SOURCES.map((entry) => entry.label)}
-            onChange={(label) => {
-              const picked = SOURCES.find((entry) => entry.label === label)
-              if (picked) setSource(picked.value)
-            }}
-          />
-        </div>
-      )}
+      <div className="ml-2 w-40">
+        <Select
+          ariaLabel="Image source"
+          value={sourceLabel}
+          options={sources.map((entry) => entry.label)}
+          onChange={(label) => {
+            const picked = sources.find((entry) => entry.label === label)
+            if (picked) setSource(picked.value)
+          }}
+        />
+      </div>
       <IconButton label="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}>
         <Icon>
           <path d="M5 3L2 6l3 3M2 6h7.5a3.5 3.5 0 010 7H7" />
@@ -114,7 +116,11 @@ function TopBar() {
         variant={comfy ? 'primary' : 'plain'}
         disabled={!slot}
         onClick={() => void save()}
-        title="Save the way the host saves its own images: same folder, file names and format"
+        title={
+          onPage
+            ? 'Save the page as outputs/comic-pages/<project>/page_NN.png (project and number in Page)'
+            : 'Save the way the host saves its own images: same folder, file names and format'
+        }
       >
         Save
       </Button>
@@ -209,6 +215,7 @@ export default function App() {
         const hasImage = state.slots[state.source] !== null
         if (event.code in TOOL_KEYS) {
           if (!hasImage) return
+          if (TOOL_KEYS[event.code] === 'panels' && state.source !== 'page') return
           event.preventDefault()
           state.setTool(TOOL_KEYS[event.code])
           return

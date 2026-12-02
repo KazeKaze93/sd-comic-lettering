@@ -330,6 +330,21 @@ python -m comic_lettering in.png out.png --text "Hi" --layout layout.json
 
 The command prints the scene's `info`, and its warnings once more on the error stream.
 
+## Pages built in the editor
+
+The editor's Comic page mode keeps its layout as a tree: a leaf is `{"panel": id}`, any other node is `{"split": "rows" | "cols", "sizes": [weights], "children": [...]}`. The parts of a split always fill it, a gutter apart. Each panel shows a view of a source image: `cx`, `cy` (its middle in source pixels) and `zoom` (1 = the largest crop of the panel's shape the image holds).
+
+| Function (`comic_lettering/page.py`) | Does |
+|---|---|
+| `check_layout(layout)` | The panel ids in tree order; `SpecError` for a malformed tree. |
+| `layout_rects(layout, size, margin, gutter)` | `{id: [x0, y0, x1, y1]}` in page pixels. |
+| `reading_order(rects, gutter)` | Panel ids by top edge, then left to right (tops within a gutter are one row): the panels' numbers. |
+| `view_crop(image_size, panel_size, view)` / `crop_view(...)` | A view to its crop, moved inside the image; a spec crop to the view that shows it. |
+| `compose_panels(size, panels, ...)` | The page without text, and per panel its crop, upscale and a warning above `UPSCALE_WARN`. |
+| `page_debug(size, panels)` | The numbered grid and the crops drawn on each source. |
+
+The server (`web.py`) keeps the page as an ordinary session, so the editor letters it like any image: `POST /comic_lettering/page/compose` builds it (the same session again replaces its picture), `POST /comic_lettering/page/export` writes `<outputs>/comic-pages/<project>/page_NN.png`, plus `_debug/` with `debug: true`. The outputs folder is the host's: A1111's `outputs/`, ComfyUI's output directory. A page and the images its panels show are never dropped from memory while the page uses them.
+
 ## Page composer
 
 `comic_lettering/page.py` lays crops of source images out as the panels of a page and letters them. It draws with the core: `_drawn_bubble` and `_balloon_shape` for bubbles (any of `BUBBLE_SHAPES`, text laid out as a diamond), `render_block` for every letter, `_sfx_layer` for sound effects, `_Line` for `|` and `[N]`, `parse_text` for `*accent*`. What is its own: the spec, the grid, cover-fit crops, source-to-page mapping, tails to a point, the boxes of narration and off-screen speakers, and placement in a panel.

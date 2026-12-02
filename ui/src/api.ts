@@ -1,4 +1,4 @@
-import type { Options, Pin, Region, RenderResult, Settings } from './types'
+import type { Options, PageDoc, PageResult, Pin, Region, RenderResult, Settings } from './types'
 
 const BASE = '/comic_lettering'
 
@@ -57,6 +57,17 @@ export const api = {
   saveSettings: (settings: Settings, auto: Options['auto']) => post<{ ok: boolean }>('/settings', { settings, auto }),
 
   save: (session: string, tab: string) => post<{ path: string }>('/save', { session, tab }),
+
+  /** Build a comic page from its layout and the images of its panels; the same session again replaces its page. */
+  composePage: (session: string | null, page: PageDoc) =>
+    post<PageResult>('/page/compose', {
+      session,
+      page: { size: page.size, margin: page.margin, gutter: page.gutter, border: page.border, background: page.background, layout: page.layout, panels: page.panels },
+    }),
+
+  /** Write the page into the host's outputs: comic-pages/<project>/page_NN.png. */
+  exportPage: (session: string, project: string, number: number, debug: boolean) =>
+    post<{ path: string; replaced: boolean; files: string[]; warnings: string[] }>('/page/export', { session, project, number, debug }),
 
   imageUrl: (session: string, which: 'original' | 'result', version: number) =>
     `${BASE}/image/${session}/${which}?v=${version}`,

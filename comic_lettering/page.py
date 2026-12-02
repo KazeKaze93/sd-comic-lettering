@@ -13,6 +13,7 @@ point for code; it takes a spec file path, spec text or a parsed dict.
 """
 import argparse
 import copy
+import functools
 import io
 import json
 import math
@@ -543,6 +544,192 @@ class Mapping(object):
         x0, y0 = self.point(rect[0], rect[1])
         x1, y1 = self.point(rect[2], rect[3])
         return [x0, y0, x1, y1]
+
+
+# ---------------------------------------------------------------- pages laid out in the editor
+#
+# The editor cuts a page by hand: a layout is a tree whose leaves are panels and whose other
+# nodes split their room into rows (one above the other) or columns (side by side), with a
+# weight for each part. The parts of a split always fill it, so the rows always add up to the
+# page. Each panel shows a view of a source image: its middle in source pixels and a zoom, 1
+# being the largest crop of the panel's shape that the image holds.
+
+MAX_ZOOM = 8.0
+SPLITS = ("rows", "cols")
+
+
+def check_layout(node, seen=None):
+    # type: (Dict, Optional[set]) -> List[str]
+    """The panel ids of a layout tree, in reading order; raises SpecError if the tree is malformed."""
+    seen = set() if seen is None else seen
+    if not isinstance(node, dict):
+        raise SpecError("a layout node is an object, got %r" % (node,))
+    if "panel" in node:
+        ident = str(node["panel"])
+        if not ident or ident in seen:
+            raise SpecError("panel id %r is empty or used twice" % ident)
+        seen.add(ident)
+        return [ident]
+    if node.get("split") not in SPLITS:
+        raise SpecError("a layout split is 'rows' or 'cols', got %r" % node.get("split"))
+    children, sizes = node.get("children"), node.get("sizes")
+    if not isinstance(children, list) or len(children) < 2:
+        raise SpecError("a split has at least two parts")
+    if not isinstance(sizes, list) or len(sizes) != len(children):
+        raise SpecError("a split has one size per part")
+    if any(not isinstance(size, (int, float)) or size <= 0 for size in sizes):
+        raise SpecError("the sizes of a split are numbers above 0, got %r" % (sizes,))
+    order = []
+    for child in children:
+        order += check_layout(child, seen)
+    return order
+
+
+def layout_rects(layout, size, margin=MARGIN, gutter=GUTTER):
+    # type: (Dict, List[int], int, int) -> Dict[str, List[int]]
+    """The rectangle of every panel of a layout tree, {id: [x0, y0, x1, y1]}, in page pixels.
+
+    The edges are rounded from running sums, so neighbours stay exactly a gutter apart."""
+    check_layout(layout)
+    width, height = int(size[0]), int(size[1])
+    rects = {}
+
+    def place(node, x0, y0, x1, y1):
+        if "panel" in node:
+            rect = [int(round(x0)), int(round(y0)), int(round(x1)), int(round(y1))]
+            if rect[2] - rect[0] < MIN_PANEL or rect[3] - rect[1] < MIN_PANEL:
+                raise SpecError("panel %s would be %dx%d px: too small to draw (the least is %d px)"
+                                % (node["panel"], rect[2] - rect[0], rect[3] - rect[1], MIN_PANEL))
+            rects[str(node["panel"])] = rect
+            return
+        across = node["split"] == "cols"
+        start, end = (x0, x1) if across else (y0, y1)
+        room = end - start - gutter * (len(node["children"]) - 1)
+        if room <= 0:
+            raise SpecError("the gutters take the whole room of a split")
+        total = float(sum(node["sizes"]))
+        at = start
+        for child, share in zip(node["children"], node["sizes"]):
+            part = room * share / total
+            if across:
+                place(child, at, y0, at + part, y1)
+            else:
+                place(child, x0, at, x1, at + part)
+            at += part + gutter
+
+    if width - 2 * margin < MIN_PANEL or height - 2 * margin < MIN_PANEL:
+        raise SpecError("the margin takes the whole page")
+    place(layout, margin, margin, width - margin, height - margin)
+    return rects
+
+
+def view_crop(image_size, panel_size, view=None):
+    # type: (Tuple[int, int], Tuple[int, int], Optional[Dict]) -> List[float]
+    """The crop of a source image a panel shows: the panel's shape, centred on view["cx"],
+    view["cy"] (source pixels, the image's middle by default), view["zoom"] times smaller than
+    the largest such crop, and moved inside the image where it would reach out of it."""
+    view = view or {}
+    width, height = float(image_size[0]), float(image_size[1])
+    want = panel_size[0] / float(panel_size[1])
+    if width / height > want:
+        base_w, base_h = height * want, height
+    else:
+        base_w, base_h = width, width / want
+    zoom = min(MAX_ZOOM, max(1.0, float(view.get("zoom") or 1.0)))
+    crop_w, crop_h = base_w / zoom, base_h / zoom
+    cx = float(view["cx"]) if view.get("cx") is not None else width / 2.0
+    cy = float(view["cy"]) if view.get("cy") is not None else height / 2.0
+    x0 = min(max(0.0, cx - crop_w / 2.0), width - crop_w)
+    y0 = min(max(0.0, cy - crop_h / 2.0), height - crop_h)
+    return [x0, y0, x0 + crop_w, y0 + crop_h]
+
+
+def crop_view(image_size, panel_size, crop):
+    # type: (Tuple[int, int], Tuple[int, int], List[float]) -> Dict
+    """The view of a panel that shows a crop given in source pixels (a crop of a spec): the
+    crop is first trimmed to the panel's shape, as fit_crop does."""
+    used, _ = fit_crop(crop, image_size, panel_size)
+    whole = view_crop(image_size, panel_size)
+    return {"cx": (used[0] + used[2]) / 2.0, "cy": (used[1] + used[3]) / 2.0,
+            "zoom": round((whole[2] - whole[0]) / (used[2] - used[0]), 4)}
+
+
+def reading_order(rects, gutter=GUTTER):
+    # type: (Dict[str, List[int]], int) -> List[str]
+    """Panel ids in the order a reader reads them: by their top edge, then left to right; panels
+    whose tops are within a gutter of each other count as one row. The editor numbers them so."""
+    ids = list(rects)
+    tolerance = max(2, gutter)
+
+    def before(a, b):
+        if abs(rects[a][1] - rects[b][1]) > tolerance:
+            return rects[a][1] - rects[b][1]
+        return rects[a][0] - rects[b][0]
+
+    return sorted(ids, key=functools.cmp_to_key(before))
+
+
+def compose_panels(size, panels, background=BACKGROUND, border=BORDER, border_color=BORDER_COLOR):
+    # type: (List[int], List[Dict], str, int, str) -> Tuple[Image.Image, List[Dict]]
+    """A page with no text: every panel's view of its image, framed. panels: {"id", "rect",
+    "image" (a PIL image or None for an empty panel), "view", and optionally "number", its name in
+    warnings}. Returns the page and, per panel, {"id", "number", "rect", "crop", "upscale", "empty"}
+    plus warnings for soft panels."""
+    width, height = int(size[0]), int(size[1])
+    page = Image.new("RGB", (width, height), parse_color(background, (255, 255, 255)))
+    edge = parse_color(border_color, (0, 0, 0))
+    out = []
+    for panel in panels:
+        rect = panel["rect"]
+        panel_w, panel_h = rect[2] - rect[0], rect[3] - rect[1]
+        entry = {"id": panel["id"], "number": panel.get("number", panel["id"]), "rect": list(rect), "crop": None,
+                 "upscale": None, "empty": panel.get("image") is None, "warnings": []}
+        source = panel.get("image")
+        if source is not None:
+            crop = view_crop(source.size, (panel_w, panel_h), panel.get("view"))
+            picture = source.convert("RGB").resize((panel_w, panel_h), Image.LANCZOS, box=tuple(crop))
+            page.paste(picture, (rect[0], rect[1]))
+            entry["crop"] = [round(v, 1) for v in crop]
+            entry["upscale"] = round(panel_w / (crop[2] - crop[0]), 3)
+            if entry["upscale"] > UPSCALE_WARN:
+                entry["warnings"].append("panel %s: upscale %.2fx (above %.1fx): it will look soft; zoom out or use a "
+                                         "larger image" % (entry["number"], entry["upscale"], UPSCALE_WARN))
+        _outline_panel(page, rect, border, edge)
+        out.append(entry)
+    return page, out
+
+
+def page_debug(size, panels):
+    # type: (List[int], List[Dict]) -> Tuple[Image.Image, Dict[str, Image.Image]]
+    """Debug pictures of a page built in the editor: the panels numbered with their upscale, and
+    each source image with the crops taken from it. panels as compose_panels returns them, each
+    with its "image" and "name" (the source's name) added."""
+    width, height = int(size[0]), int(size[1])
+    grid = Image.new("RGB", (width, height), (235, 235, 235))
+    pen = ImageDraw.Draw(grid, "RGBA")
+    font = get_fonts(_style(DEFAULT_FONT, 0, True), max(24, int(0.04 * height)))[0]
+    small = get_fonts(_style(DEFAULT_FONT, 0, True), max(14, int(0.014 * height)))[0]
+    crops = {}  # type: Dict[str, Image.Image]
+    for panel in panels:
+        rect = panel["rect"]
+        source = panel.get("image")
+        if source is not None and panel.get("crop"):
+            grid.paste(source.convert("RGB").resize((rect[2] - rect[0], rect[3] - rect[1]), Image.LANCZOS,
+                                                    box=tuple(panel["crop"])), (rect[0], rect[1]))
+            shown = crops.get(panel["name"])
+            if shown is None:
+                shown = crops[panel["name"]] = source.convert("RGB")
+            draw = ImageDraw.Draw(shown, "RGBA")
+            draw.rectangle(tuple(panel["crop"]), outline=(0, 200, 255, 255), width=5)
+            draw.text((panel["crop"][0] + 10, panel["crop"][1] + 6), "panel %s" % panel.get("number", panel["id"]), font=small,
+                      fill=(0, 200, 255))
+        pen.rectangle(tuple(rect), outline=(0, 0, 0, 255), width=4)
+        label = "%s  %s" % (panel.get("number", panel["id"]), "empty" if panel.get("upscale") is None else "%.2fx" % panel["upscale"])
+        pen.rectangle((rect[0] + 6, rect[1] + 6, rect[0] + 16 + int(font.getlength(label)), rect[1] + 16 + font.size),
+                      fill=(255, 255, 255, 210))
+        soft = panel.get("upscale") is not None and panel["upscale"] > UPSCALE_WARN
+        pen.text((rect[0] + 11, rect[1] + 8), label, font=font, fill=(200, 0, 0) if soft else (0, 0, 0))
+    return grid, crops
 
 
 # ---------------------------------------------------------------- planning (no rendering)

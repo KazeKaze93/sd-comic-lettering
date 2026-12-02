@@ -5,6 +5,7 @@ import { useStore } from '../store'
 import type { Pin, Region, SceneItem, Shape, Slot } from '../types'
 import { Button } from './controls'
 import { MarksBar } from './MarksBar'
+import { PagePanels } from './PagePanels'
 
 /** The least a bubble put on the image is across, in image pixels. */
 const MIN_BUBBLE = 24
@@ -447,7 +448,7 @@ function Ghost({
     top,
     width,
     height,
-    backgroundImage: `url(${api.imageUrl(slot.session, which, which === 'original' ? 0 : slot.version)})`,
+    backgroundImage: `url(${api.imageUrl(slot.session, which, which === 'original' ? (slot.revision ?? 0) : slot.version)})`,
     backgroundSize: `${slot.width * scale}px ${slot.height * scale}px`,
     backgroundPosition: `${-left}px ${-top}px`,
   })
@@ -894,6 +895,8 @@ function Picture({ slot }: { slot: Slot }) {
   const showFrames = useStore((state) => state.showFrames)
   const tool = useStore((state) => state.tool)
   const pickedId = useStore((state) => state.region)
+  // A comic page with the panels tool: its panels are worked on, not its lettering.
+  const panels = useStore((state) => state.source === 'page' && state.tool === 'panels')
   const [drawing, setDrawing] = useState<Shape | null>(null)
   // A stroke under way when the tool changes (a key pressed, C held) would never get its pointer-up.
   useEffect(() => setDrawing(null), [tool, showOriginal])
@@ -930,12 +933,13 @@ function Picture({ slot }: { slot: Slot }) {
       {size.width > 0 && (
         <div className="relative" style={{ width: size.width, height: size.height }}>
           <img
-            src={api.imageUrl(slot.session, which, which === 'original' ? 0 : slot.version)}
+            src={api.imageUrl(slot.session, which, which === 'original' ? (slot.revision ?? 0) : slot.version)}
             alt={which === 'original' ? 'The original image' : 'The lettered image'}
             className="h-full w-full select-none"
             draggable={false}
           />
-          {showFrames && !showOriginal && (
+          {panels && !showOriginal && <PagePanels slot={slot} scale={scale} />}
+          {showFrames && !showOriginal && !panels && (
             <>
               <FoundBubbles slot={slot} scale={scale} />
               <Areas slot={slot} drawing={drawing} />
@@ -947,7 +951,7 @@ function Picture({ slot }: { slot: Slot }) {
                 handled.map((item) => <Handle key={item.id} item={item} slot={slot} scale={scale} view={view} frames={frames} />)}
             </>
           )}
-          {tool !== 'off' && !showOriginal && <DrawLayer slot={slot} scale={scale} onDraw={setDrawing} />}
+          {tool !== 'off' && !panels && !showOriginal && <DrawLayer slot={slot} scale={scale} onDraw={setDrawing} />}
           {picked && showFrames && !showOriginal && !drawing && (
             <AreaField key={picked.id} region={picked} slot={slot} scale={scale} />
           )}
@@ -1034,6 +1038,8 @@ export function Canvas() {
   let body
   if (slot) body = <Picture slot={slot} />
   else if (source === 'own') body = <DropZone />
+  else if (source === 'page')
+    body = <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-cl-muted">Building the page…</div>
   else if (comfy)
     body = (
       <FirstSteps
