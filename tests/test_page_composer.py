@@ -511,3 +511,35 @@ def test_the_page_fonts_come_with_the_repo(folder, monkeypatch, tmp_path):
                         "sfx": "Bangers"}
     finally:
         fonts._list_fonts_cached.cache_clear()
+
+
+# ---------------------------------------------------------------- the smallest text size
+
+def test_the_floor_is_30_px_at_1600_wide_and_scales():
+    def floor(text):
+        return composer.min_text(parse_spec(text)["pages"][0])
+    assert floor(EXAMPLE) == 30
+    assert floor(EXAMPLE.replace("size: 1600x2100", "size: 800x1050")) == 15
+    assert floor(EXAMPLE.replace("size: 1600x2100", "size: 3200x4200")) == 60
+    assert floor(EXAMPLE.replace("size: 1600x2100", "size: 1600x2100\nmin_text_px: 24")) == 24
+    with pytest.raises(SpecError, match="line 4: min_text_px must be at least 4"):
+        parse_spec(EXAMPLE.replace("size: 1600x2100", "size: 1600x2100\nmin_text_px: 2"))
+
+
+def test_no_text_is_drawn_below_the_floor(folder):
+    report = compose_page(str(folder / "spec.txt"), str(folder / "out"))
+    sizes = [e["size"] for p in report["pages"][0]["panels"] for e in p["elements"]]
+    assert sizes and min(sizes) >= 30, sizes
+    small = _boxes_report(folder, SINGLE % "bubble: Tiny.   size=10")
+    assert small["pages"][0]["panels"][0]["elements"][0]["size"] >= composer.min_text(parse_spec(SINGLE % "")["pages"][0])
+
+
+def test_a_text_that_cannot_fit_above_the_floor_is_not_shrunk_and_says_what_space_it_lacks(folder):
+    text = "min_text_px: 40\n" + SINGLE % ("keep: 0,0,1344,1344\n"
+                                          "caption: A very long line of narration that has nowhere to go at all.")
+    report = _boxes_report(folder, text)
+    element = report["pages"][0]["panels"][0]["elements"][0]
+    assert element["size"] >= 40, "not shrunk below the floor"
+    message = [w for w in report["warnings"] if "does not fit above the smallest text size (40 px)" in w]
+    assert message and message[0].startswith("page 1 panel 1:") and "A very long line" in message[0]
+    assert "needs a clear space of" in message[0] and "px" in message[0]

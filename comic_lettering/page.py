@@ -47,6 +47,8 @@ TRIM_WARN = 0.01       # share of a crop side that may be trimmed to the panel's
 BUBBLE_SIZE = 0.026    # of the page height: the font size a bubble starts from
 BOX_SIZE = 0.019       # of the page height: the font size of a caption or voice box
 SFX_SIZE = 0.055       # of the page height: a sound effect
+MIN_TEXT = 30           # pixels at a page width of 1600 (MIN_TEXT_WIDTH): no text is drawn smaller
+MIN_TEXT_WIDTH = 1600
 SHRINK = (1.0, 0.9, 0.8, 0.7, 0.6)  # font sizes tried, as shares of the starting size, before text may cover a keep zone
 INSET = 0.012          # of the page height: free room between a panel's border and anything in it
 SPACING = 0.010        # of the page height: free room between two texts in one panel
@@ -71,7 +73,7 @@ OFFSCREEN = {"offscreen-up": (0.0, -1.0), "offscreen-down": (0.0, 1.0),
              "offscreen-left": (-1.0, 0.0), "offscreen-right": (1.0, 0.0)}
 OFFSCREEN_TAILS = {"offscreen-up": "up", "offscreen-down": "down", "offscreen-left": "left", "offscreen-right": "right"}
 PAGE_KEYS = ("size", "margin", "gutter", "border", "border_color", "background", "font", "caption_font",
-             "voice_font", "sfx_font", "uppercase", "caption_uppercase", "voice_uppercase", "text_size", "box_size")
+             "voice_font", "sfx_font", "uppercase", "caption_uppercase", "voice_uppercase", "text_size", "box_size", "min_text_px")
 FONT_KEYS = ("font", "caption_font", "voice_font", "sfx_font")
 PANEL_KEYS = ("src", "crop", "keep") + ELEMENT_KINDS
 OPTION_KEYS = ("shape", "theme", "size", "font")
@@ -305,8 +307,10 @@ def _page_setting(page, key, value, number):
         page[key] = int(_numbers(value, 1, number, key)[0])
         if page[key] < 0:
             raise SpecError("line %d: %s cannot be negative" % (number, key))
-    elif key in ("text_size", "box_size"):
+    elif key in ("text_size", "box_size", "min_text_px"):
         page[key] = _numbers(value.rstrip("px"), 1, number, key)[0]
+        if page[key] < 4:
+            raise SpecError("line %d: %s must be at least 4 px" % (number, key))
     elif key.endswith("uppercase"):
         if value.lower() not in ("yes", "no", "true", "false", "on", "off"):
             raise SpecError("line %d: %s is yes or no" % (number, key))
@@ -702,6 +706,7 @@ def _balanced(paragraphs, fonts, max_width):
 
 def _box_sprite(element, page, panel_w, panel_h, size, variant=0):
     # type: (Dict, Dict, int, int, int, int) -> Sprite
+    floor = min_text(page)
     """Narration (caption) and an off-screen speaker (voice): text in a box."""
     kind = element["kind"]
     if kind == "caption":
@@ -722,9 +727,9 @@ def _box_sprite(element, page, panel_w, panel_h, size, variant=0):
         fonts = get_fonts(look, size)
         lines = layout(paragraphs, fonts, 1e9) if parsed.broken else _balanced(paragraphs, fonts, panel_w * BOX_WIDTHS[variant])
         block_w, block_h = block_size(lines, size, look)
-        if (block_w <= panel_w * 0.8 and block_h <= panel_h * 0.4) or size <= 10:
+        if (block_w <= panel_w * 0.8 and block_h <= panel_h * 0.4) or size <= floor:
             break
-        size = max(10, int(size * 0.92))
+        size = max(floor, int(size * 0.92))
     pad_x, pad_y = int(round(size * 0.5)), int(round(size * 0.32))
     stroke = max(2, int(round(size * 0.08)))
     box_w, box_h = int(math.ceil(block_w)) + 2 * pad_x, int(math.ceil(block_h)) + 2 * pad_y
@@ -743,6 +748,7 @@ def _box_sprite(element, page, panel_w, panel_h, size, variant=0):
 
 def _bubble_sprite(element, page, panel_w, panel_h, size, variant=0):
     # type: (Dict, Dict, int, int, int, int) -> Sprite
+    floor = min_text(page)
     """Speech: the core's own bubble drawing (shape, diamond of text) without a tail; the tail
     is drawn on the page, toward its target."""
     options = element["options"]
@@ -764,13 +770,21 @@ def _bubble_sprite(element, page, panel_w, panel_h, size, variant=0):
         while True:
             lines = layout(paragraphs, get_fonts(look, size), 1e9)
             block_w, block_h = block_size(lines, size, look)
-            if (block_w <= panel_w * 0.62 and block_h <= panel_h * 0.4) or size <= 10:
+            if (block_w <= panel_w * 0.62 and block_h <= panel_h * 0.4) or size <= floor:
                 break
-            size = max(10, int(size * 0.92))
+            size = max(floor, int(size * 0.92))
         fill_mask, outline, bx, by = _balloon_shape(lines, size, look, style)
     else:
         paragraphs = parse_text(parsed.wrapped, uppercase)
-        lines, size, fill_mask, outline, bx, by = _drawn_bubble(paragraphs, look, style, size, panel_w, panel_h, tall=variant == 1)
+        wanted, room = size, 1.0
+        for _ in range(8):
+            # The core shrinks a bubble that is large for its picture: here the floor comes first, so
+            # it is given more room until it keeps a size above the floor.
+            lines, size, fill_mask, outline, bx, by = _drawn_bubble(paragraphs, look, style, wanted, panel_w * room,
+                                                                    panel_h * room, tall=variant == 1)
+            if size >= floor:
+                break
+            room *= 1.3
     body = NIGHT if dark else PAPER
     line = (236, 236, 236) if dark else INK
     ink = (245, 245, 245) if dark else INK
@@ -789,12 +803,19 @@ def _bubble_sprite(element, page, panel_w, panel_h, size, variant=0):
 
 def _sfx_sprite(element, page, panel_w, panel_h, size):
     # type: (Dict, Dict, int, int, int) -> Sprite
+    floor = min_text(page)
     font = element["options"].get("font") or page.get("sfx_font") or "Bangers"
     font, script_notes = _covering_font(font, element["text"])
     seed = _seed("sfx", element["text"])
     style = Style(font=font, sfx_font=font, uppercase=True, seed=seed, sfx_seed=seed, sfx_tilt=12.0)
     look = _voice_look(style, "sfx")
-    layer, _, size = _sfx_layer(element["text"], size, look, style, None, random.Random(seed), seed, panel_w, panel_h)
+    wanted, room = size, 1.0
+    for _ in range(8):
+        layer, _, size = _sfx_layer(element["text"], wanted, look, style, None, random.Random(seed), seed,
+                                    panel_w * room, panel_h * room)
+        if size >= floor:
+            break
+        room *= 1.3
     if layer is None:
         layer = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
     mask = np.asarray(layer.getchannel("A")) > 24
@@ -819,6 +840,15 @@ def _sprite(element, page, panel_w, panel_h, size, variant=0):
     if element["kind"] == "sfx":
         return _sfx_sprite(element, page, panel_w, panel_h, size)
     return _box_sprite(element, page, panel_w, panel_h, size, variant)
+
+
+def min_text(page):
+    # type: (Dict) -> int
+    """The smallest font size any text of the page is drawn at: min_text_px, or MIN_TEXT scaled
+    to the page's width."""
+    if page.get("min_text_px"):
+        return int(round(page["min_text_px"]))
+    return max(4, int(round(MIN_TEXT * page["size"][0] / float(MIN_TEXT_WIDTH))))
 
 
 def _start_size(element, page):
@@ -933,10 +963,11 @@ def _place(sprite, element, panel, keep, taken, energy, order, page_h):
         iy, ix = divmod(int(flat), len(xs))
         x, y = int(xs[ix]), int(ys[iy])
         if keep_box[iy, ix] > 0 or taken_box[iy, ix] > 0:
-            # the box touches something: the text's own shape decides (an oval's corners are free)
+            # the box touches something: the text's own shape decides (an oval's corners are free);
+            # past SEARCH_LIMIT such checks only places whose whole box is clear are still taken
             checked += 1
             if checked > SEARCH_LIMIT:
-                break
+                continue
             if (keep[y:y + h, x:x + w] & sprite.mask).any() or (taken[y:y + h, x:x + w] & sprite.mask).any():
                 continue
         return x, y, float(cost[iy, ix])
@@ -1041,15 +1072,18 @@ def _render_panel(page, panel, block, source, report):
     canvas = picture.convert("RGBA")
     placed = []
     for order, element in enumerate(block["elements"]):
-        start = _start_size(element, page)
+        floor = min_text(page)
+        start = max(floor, _start_size(element, page))
         found = None
         sprite = None
         best = None
-        # every size is tried: a smaller text where it was asked for can beat a larger one far off
+        # every size is tried: a smaller text where it was asked for can beat a larger one far off;
+        # none is smaller than the floor
+        sizes = sorted(set(max(floor, int(round(start * factor))) for factor in SHRINK), reverse=True)
         trials = []
-        for factor in SHRINK:
+        for size in sizes:
             for variant in _variants(element):
-                trial = _sprite(element, page, panel_w, panel_h, max(8, int(round(start * factor))), variant)
+                trial = _sprite(element, page, panel_w, panel_h, size, variant)
                 trials.append(trial)
                 spot = _place(trial, element, panel, keep, taken, energy, order, page["size"][1])
                 if spot:
@@ -1065,7 +1099,12 @@ def _render_panel(page, panel, block, source, report):
             fallen = min((_fallback(trial, element, panel, keep, taken) + (trial,) for trial in trials),
                          key=lambda item: (item[3], -item[4].size))
             x, y, what, _, sprite = fallen
-            notes.append("%r did not fit clear even at %d%% size: %s" % (element["text"], int(SHRINK[-1] * 100), what))
+            region = sprite.mask[:max(0, min(sprite.height, panel_h - y)), :max(0, min(sprite.width, panel_w - x))]
+            blocked = int(((keep | taken)[y:y + region.shape[0], x:x + region.shape[1]] & region).sum())
+        if not best and blocked:
+            notes.append("%r does not fit above the smallest text size (%d px): it needs a clear space of %dx%d px, and "
+                         "the best place still has %d px of it taken by keep zones or other texts (%s); drawn at %d px"
+                         % (element["text"], floor, sprite.width, sprite.height, blocked, what, sprite.size))
         if sprite.size < start * 0.95:
             notes.append("%r shrunk from %d px to %d px to fit" % (element["text"], start, sprite.size))
         region = sprite.mask[:max(0, min(sprite.height, panel_h - y)), :max(0, min(sprite.width, panel_w - x))]
