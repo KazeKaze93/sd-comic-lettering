@@ -202,7 +202,13 @@ def test_the_tail_ends_at_the_mapped_target(folder):
     image = np.asarray(Image.open(page["file"]).convert("RGB")).astype(int)
     x, y = mapping.point(655, 315)
     size = bubble["size"]
-    near = image[int(y) - int(size * 0.9):int(y) + int(size * 0.9), int(x) - int(size * 0.9):int(x) + int(size * 0.9)]
+    # the tail narrows to a point: a little way back from its end it is still solid fill
+    box = bubble["box"]
+    cx, cy = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
+    length = float(np.hypot(x - cx, y - cy))
+    back = 1.2 * size / length
+    px, py = int(round(x + (cx - x) * back)), int(round(y + (cy - y) * back))
+    near = image[py - 2:py + 3, px - 2:px + 3]
     assert ((np.abs(near - np.array([252, 252, 250])).sum(axis=2)) < 12).any(), "the tail comes close to the mouth"
 
 
@@ -596,3 +602,38 @@ def test_a_card_with_no_room_says_what_space_it_lacks(folder):
     assert card["size"] >= composer.min_text(parse_spec(SINGLE % "")["pages"][0])
     assert any("does not fit above the smallest text size" in w and "APPLICATION FORM" in w and "needs a clear space" in w
                for w in report["warnings"])
+
+
+# ---------------------------------------------------------------- reading order
+
+def _middle_above(later, earlier):
+    return (later[1] + later[3]) / 2.0 < earlier[1]
+
+
+def test_a_later_text_never_sits_above_an_earlier_one(folder):
+    # the top-left corner is blocked for the long narration, so it moves down; the short question
+    # that comes after it may not take the free spot above it
+    text = SINGLE % ("keep: 300,0,1344,500\n"
+                     "caption: THE GUILD HALL. RECRUITMENT DAY. APPLICANT NUMBER ONE, LATE AS USUAL.   @ top-left\n"
+                     "voice: Name?   @ top-left")
+    report = _boxes_report(folder, text)
+    caption, voice = report["pages"][0]["panels"][0]["elements"]
+    assert not _middle_above(voice["box"], caption["box"]), (caption["box"], voice["box"])
+    assert not any("reading order" in w for w in report["warnings"])
+    assert caption["keep_covered"] == [] and voice["keep_covered"] == []
+
+
+def test_texts_side_by_side_are_in_order(folder):
+    report = _boxes_report(folder, SINGLE % "caption: Later.   @ top-left\nbubble: Hello.   @ top-right")
+    caption, bubble = report["pages"][0]["panels"][0]["elements"]
+    assert abs(caption["box"][1] - bubble["box"][1]) < 40 and not report["warnings"]
+
+
+def test_reading_order_gives_way_to_keep_zones_and_says_so(folder):
+    # only a strip at the very top is free: the second text must go above the first or onto the keep zone
+    text = SINGLE % ("keep: 0,250,1344,1344\ncaption: Meanwhile.   @ bottom-right\nvoice: Who?   @ top-left")
+    report = _boxes_report(folder, text)
+    first, second = report["pages"][0]["panels"][0]["elements"]
+    assert first["keep_covered"] == [] and second["keep_covered"] == [], "keep zones first"
+    if _middle_above(second["box"], first["box"]):
+        assert any(w.startswith("page 1 panel 1: reading order: 'Who?' comes after 'Meanwhile.'") for w in report["warnings"])

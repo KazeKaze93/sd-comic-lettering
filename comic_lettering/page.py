@@ -1018,7 +1018,7 @@ def _tail_tip(element, mapping, rect, center):
     return mapping.point(tail[0], tail[1])
 
 
-def _place(sprite, element, panel, keep, taken, energy, order, page_h):
+def _place(sprite, element, panel, keep, taken, energy, order, page_h, order_top=None):
     # type: (Sprite, Dict, Dict, np.ndarray, np.ndarray, np.ndarray, int, int) -> Optional[Tuple[int, int, float]]
     """The best top-left corner (x, y) for a sprite in its panel, in panel pixels, or None when
     every place covers a keep zone or another text. The third value is the cost."""
@@ -1030,6 +1030,10 @@ def _place(sprite, element, panel, keep, taken, energy, order, page_h):
         lo_x, lo_y, hi_x, hi_y = 0, 0, panel_w - w, panel_h - h
     else:
         lo_x, lo_y, hi_x, hi_y = inset, inset, panel_w - inset - w, panel_h - inset - h
+    if order_top is not None:
+        # reading order: a text sits above an earlier one when its middle is higher than that text's top;
+        # its middle reaches at least the top of the lowest-starting earlier text
+        lo_y = max(lo_y, int(math.ceil(order_top - h / 2.0)))
     if hi_x < lo_x or hi_y < lo_y:
         return None
     step = max(4, int(min(w, h) / 10))
@@ -1185,6 +1189,7 @@ def _render_panel(page, panel, block, source, report):
     spacing = max(2, int(SPACING * page["size"][1]))
     canvas = picture.convert("RGBA")
     placed = []
+    tops = []  # the top of every text placed so far, in panel pixels, for reading order
     for order, element in enumerate(block["elements"]):
         floor = min_text(page)
         start = max(floor, _start_size(element, page))
@@ -1197,13 +1202,22 @@ def _render_panel(page, panel, block, source, report):
         trials = []
         for size in sizes:
             for variant in _variants(element):
-                trial = _sprite(element, page, panel_w, panel_h, size, variant)
-                trials.append(trial)
-                spot = _place(trial, element, panel, keep, taken, energy, order, page["size"][1])
+                trials.append(_sprite(element, page, panel_w, panel_h, size, variant))
+        # Keep zones first, reading order second, text size third: every size and shape is tried in
+        # reading order before reading order is given up, and never a keep zone for either.
+        order_top = max(tops) if tops else None
+        out_of_order = False
+        for wanted in ((order_top, None) if order_top is not None else (None,)):
+            for trial in trials:
+                spot = _place(trial, element, panel, keep, taken, energy, order, page["size"][1], wanted)
                 if spot:
+                    variant = _variant_of(trial, trials, element)
                     score = spot[2] + SHRINK_COST * (1.0 - trial.size / float(start)) + VARIANT_COST * variant
                     if best is None or score < best[0]:
                         best = (score, trial, spot)
+            if best:
+                out_of_order = wanted is None and order_top is not None
+                break
         notes = list(trials[0].notes)  # what was said about its letters: the same for every size and shape
         if best:
             sprite, found = best[1], best[2]
@@ -1221,6 +1235,12 @@ def _render_panel(page, panel, block, source, report):
                          % (element["text"], floor, sprite.width, sprite.height, blocked, what, sprite.size))
         if sprite.size < start * 0.95:
             notes.append("%r shrunk from %d px to %d px to fit" % (element["text"], start, sprite.size))
+        if order_top is not None and y + sprite.height / 2.0 < order_top:
+            earlier = [e["text"] for e, top in zip(block["elements"][:order], tops) if y + sprite.height / 2.0 < top]
+            notes.append("reading order: %r comes after %s in the spec but sits above %s: there is no clear place for it "
+                         "lower down, even at %d px" % (element["text"], ", ".join(repr(t) for t in earlier),
+                                                        "it" if len(earlier) == 1 else "them", floor))
+        tops.append(y)
         region = sprite.mask[:max(0, min(sprite.height, panel_h - y)), :max(0, min(sprite.width, panel_w - x))]
         grown = ndi.binary_dilation(region, iterations=spacing)
         taken[y:y + region.shape[0], x:x + region.shape[1]] |= grown
@@ -1252,6 +1272,12 @@ def _render_panel(page, panel, block, source, report):
         report["elements"].append(entry)
         report["warnings"] += notes
     return canvas
+
+
+def _variant_of(trial, trials, element):
+    # type: (Sprite, List[Sprite], Dict) -> int
+    """Which shape of its text a trial is: trials are laid out size by size, every shape at each."""
+    return trials.index(trial) % len(_variants(element))
 
 
 def _keep_covered(sprite, at, zones):
