@@ -422,11 +422,13 @@ Pick **Comic page** in the source list at the top of the editor. The page starts
 | **Paper** | Page › Size, Margin, Gutter, Panel border, Background. |
 | **Layout** | Page › Layout: one to four panels in rows, columns, or with a tall panel on the left or right. The images stay, in reading order. |
 | **Cut by hand** | With the **Panels** tool (G), click a panel, then *Split side by side*, *Split top and bottom* or *Join with next*. Drag a gutter to give one panel room from its neighbour; the panels always fill the page. |
-| **Images** | *Generated image* puts the image the editor was opened with (from txt2img or img2img) into the picked panel; *Upload…* takes a file; or drop an image file on a panel. |
+| **Images** | Page › Images keeps the images of the page: *Add files…* (several at once), *From the gallery* (every image of the last generation) and *Recent outputs* (the newest images of the folders the host saves into). A click puts one into the picked panel, then the next click fills the next empty panel; or drag one onto a panel. Several files dropped on a panel fill it and the empty panels after it. *Generated image* and *Upload…* fill the picked panel directly. |
 | **Crop** | Drag a panel's image to move it, use the wheel to zoom. The badge shows the upscale (panel pixels per source pixel); above 1.5x it turns yellow and says *soft*. |
 | **Save** | Writes `outputs/comic-pages/<project>/page_NN.png` (project and number in Page), replacing a page of that number. *Debug files* adds the numbered grid, the crops on each source and `page_NN.report.json` in a `_debug` folder. |
 
-Panels are numbered as a reader reads them: by their top edge, then left to right.
+Panels are numbered as a reader reads them: by their top edge, then left to right. *Join with next* takes in the panel next to it, or the whole part next to it when that is cut further. Ctrl+Z and Ctrl+Shift+Z take back and redo layout, crop and image changes along with the lettering.
+
+The page is kept in the browser: closing the editor or reloading the page opens it again. After a restart of the host, images from the outputs folders come back; uploaded and generated ones are gone from memory, and their panels say so.
 
 ## Pages from several crops
 

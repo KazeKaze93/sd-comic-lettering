@@ -191,3 +191,73 @@ def test_only_a_page_is_exported():
     art = upload((1, 2, 3))
     assert web.answer_page_export({"session": art}, ".")[0] == 400
     assert web.answer_page_export({"session": "nope"}, ".")[0] == 404
+
+
+# ---------------------------------------------------------------- images put aside for a page
+
+def upload_tray(color, size=(64, 64)):
+    buffer = io.BytesIO()
+    Image.new("RGB", size, color).save(buffer, "PNG")
+    status, body = web.answer_upload(buffer.getvalue(), "tray.png", tray=True)
+    assert status == 200
+    return body["session"]
+
+
+def test_tray_images_outlive_other_uploads_up_to_their_own_limit():
+    first = upload_tray((1, 1, 1))
+    for index in range(web.MAX_SESSIONS + 4):
+        upload((index, 0, 0), (32, 32))
+    assert web.get_session(first) is not None
+    trays = [upload_tray((index, 9, 9)) for index in range(web.MAX_TRAY)]
+    assert web.get_session(first) is None  # the oldest went once there were more than MAX_TRAY
+    assert all(web.get_session(key) is not None for key in trays)
+
+
+def test_compose_keeps_the_tray_and_says_which_images_are_gone():
+    plain = upload((5, 5, 5), (32, 32))
+    status, made = web.answer_page_compose({"page": {"layout": {"panel": "1"}}, "keep": [plain, "nope"]})
+    assert status == 200 and made["gone"] == ["nope"]
+    assert web.get_session(plain).get("tray")
+
+
+def write_png(path, color, size=(40, 30)):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", size, color).save(str(path))
+    return path
+
+
+def test_recent_outputs_newest_first_from_every_image_folder(tmp_path):
+    import os as _os
+    import time as _time
+    outputs, desktop = tmp_path / "outputs", tmp_path / "desktop"
+    old = write_png(outputs / "txt2img-images" / "2026-12-01" / "old.png", (1, 2, 3))
+    new = write_png(desktop / "new.jpg", (4, 5, 6))
+    deep = write_png(desktop / "a" / "b" / "c" / "d" / "deep.png", (4, 5, 6))
+    write_png(outputs / "comic-pages" / "book" / "page_01.png", (7, 8, 9))
+    (desktop / "notes.txt").write_text("not an image")
+    now = _time.time()
+    _os.utime(str(old), (now - 100, now - 100))
+    _os.utime(str(new), (now, now))
+    # a folder given twice, and one inside another, are looked through once
+    listed = web.recent_outputs([str(outputs), str(desktop), str(desktop), str(outputs / "txt2img-images"), ""])
+    assert [entry["path"] for entry in listed] == [str(new), str(old)]  # not the comic pages, not 4 folders down
+    assert listed[1]["folder"] == "2026-12-01" and listed[1]["name"] == "old.png"
+    assert str(deep) not in [entry["path"] for entry in listed]
+    assert web.recent_outputs([str(tmp_path / "missing")]) == []
+
+
+def test_an_output_opens_as_a_tray_image_and_nothing_outside_the_folders_does(tmp_path):
+    folder = tmp_path / "outputs"
+    inside = write_png(folder / "txt2img-images" / "a.png", (10, 20, 30), (50, 70))
+    outside = write_png(tmp_path / "outside.png", (0, 0, 0))
+    status, body = web.answer_page_open({"path": str(inside)}, [str(folder)])
+    assert status == 200 and (body["width"], body["height"]) == (50, 70) and body["path"] == str(inside)
+    session = web.get_session(body["session"])
+    assert session["tray"] and session["name"] == "a.png"
+    climbing = str(folder / "txt2img-images" / ".." / ".." / "outside.png")
+    for bad in (str(outside), climbing, str(folder / "none.png"), ""):
+        assert web.answer_page_open({"path": bad}, [str(folder)])[0] == 404
+    thumb = web.output_thumb([str(folder)], str(inside))
+    assert max(Image.open(io.BytesIO(thumb)).size) <= web.THUMB
+    assert web.output_thumb([str(folder)], str(outside)) is None
+    assert Image.open(io.BytesIO(web.session_thumb(session))).format == "JPEG"

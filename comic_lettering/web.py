@@ -151,6 +151,9 @@ AUTO_KEY = "_auto"
 _lock = threading.Lock()
 _sessions = OrderedDict()  # type: OrderedDict
 MAX_SESSIONS = 6  # images kept besides a page's own and the ones its panels show
+MAX_TRAY = 32     # images put aside for a comic page
+THUMB = 192       # pixels: the longer side of a thumbnail
+IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".webp")
 # The images of the last generation before any lettering, per tab ("txt2img", "img2img").
 LAST_CLEAN = {}  # type: Dict[str, List[Image.Image]]
 # Counts the generations per tab, so the page can tell an image it already has from a new one.
@@ -307,13 +310,17 @@ def log_warnings(info):
 
 # ---------------------------------------------------------------- sessions
 
-def new_session(image, name=""):
-    """Keep an image to letter; returns the id the page refers to it by."""
+def new_session(image, name="", tray=False):
+    """Keep an image to letter; returns the id the page refers to it by.
+
+    tray: an image put aside for a comic page; up to MAX_TRAY of them stay in memory."""
     info = image.info.get("parameters") if isinstance(image.info, dict) else None
     session = {"id": uuid.uuid4().hex, "image": image.convert("RGBA" if has_alpha(image) else "RGB"), "result": None,
                "name": name,
                "parameters": info if isinstance(info, str) else None, "version": 0, "png": {},
                "rendering": threading.Lock()}  # one render of this image at a time, see render_session
+    if tray:
+        session["tray"] = True
     with _lock:
         _sessions[session["id"]] = session
         _forget_old()
@@ -322,11 +329,15 @@ def new_session(image, name=""):
 
 def _forget_old():
     """Drop the oldest images past MAX_SESSIONS. A page, and the images its panels show, stay:
-    the page is drawn from them again on every change. Called with _lock held."""
+    the page is drawn from them again on every change. Images put aside for a page (its tray)
+    stay too, the newest MAX_TRAY of them. Called with _lock held."""
     held = set()
     for kept in _sessions.values():
         held |= kept.get("holds", set())
-    free = [key for key in _sessions if key not in held]
+    tray = [key for key, kept in _sessions.items() if kept.get("tray") and key not in held]
+    while len(tray) > MAX_TRAY:
+        _sessions.pop(tray.pop(0), None)
+    free = [key for key, kept in _sessions.items() if key not in held and not kept.get("tray")]
     while len(free) > MAX_SESSIONS:
         _sessions.pop(free.pop(0), None)
 
@@ -455,7 +466,12 @@ def compose_page_session(body):
                 session["result"] = None
                 session["png"] = {}
                 session["version"] += 1
+    keep = [str(key) for key in body.get("keep") or [] if isinstance(key, str)]
+    gone = [key for key in keep if get_session(key) is None]
     with _lock:
+        for key in keep:
+            if key in _sessions:
+                _sessions[key]["tray"] = True
         session["page"] = page_info
         session["holds"] = holds | {session["id"]}
         session["revision"] = session.get("revision", 0) + 1
@@ -465,7 +481,124 @@ def compose_page_session(body):
     return session, {"session": session["id"], "width": size[0], "height": size[1], "revision": session["revision"],
                      "panels": [{key: entry[key] for key in ("id", "number", "rect", "crop", "upscale", "empty", "source")}
                                 for entry in laid],
-                     "missing": missing, "warnings": warnings}
+                     "missing": missing, "gone": gone, "warnings": warnings}
+
+
+def thumbnail_jpeg(image):
+    """A small JPEG of an image, for the tray and the list of recent outputs."""
+    small = image.convert("RGB")
+    small.thumbnail((THUMB, THUMB), Image.LANCZOS)
+    buffer = io.BytesIO()
+    small.save(buffer, "JPEG", quality=82)
+    return buffer.getvalue()
+
+
+def session_thumb(session):
+    with _lock:
+        cached = session["png"].get("thumb")
+    if cached is None:
+        cached = thumbnail_jpeg(session["image"])
+        with _lock:
+            session["png"]["thumb"] = cached
+    return cached
+
+
+SCAN_DEPTH = 3  # folders below an image folder that are looked into: date and prompt subfolders
+
+
+def _roots(folders):
+    """The image folders, absolute and each once; a folder inside another one is looked through as part of that one."""
+    found = []
+    for folder in folders or []:
+        if folder and os.path.isdir(folder):
+            folder = os.path.normpath(os.path.abspath(folder))
+            if folder not in found:
+                found.append(folder)
+    return [folder for folder in found
+            if not any(other != folder and folder.startswith(other + os.sep) for other in found)]
+
+
+def _output_path(folders, path):
+    """The image file a path names, if it is inside one of the image folders; None otherwise.
+
+    Links are not followed for the check (an outputs subfolder is often a link to another drive),
+    but a path that climbs out with .. is refused."""
+    if not path:
+        return None
+    path = os.path.normpath(os.path.abspath(str(path)))
+    if not path.lower().endswith(IMAGE_TYPES) or not os.path.isfile(path):
+        return None
+    if not any(path.startswith(root + os.sep) for root in _roots(folders)):
+        return None
+    return path
+
+
+def recent_outputs(folders, limit=60):
+    """The newest images in the folders the host saves into (not the comic pages):
+    [{path, name, folder, mtime}], newest first; path is absolute, folder is the one it is in."""
+    import heapq
+
+    found = []
+    seen = set()
+    for root in _roots(folders):
+        stack = [(root, 0)]
+        while stack:
+            folder, depth = stack.pop()
+            try:
+                entries = list(os.scandir(folder))
+            except OSError:
+                continue
+            for entry in entries:
+                try:
+                    if entry.is_dir():
+                        if depth < SCAN_DEPTH and entry.name not in ("comic-pages", "_debug") and not entry.name.startswith("."):
+                            stack.append((entry.path, depth + 1))
+                    elif entry.name.lower().endswith(IMAGE_TYPES) and entry.path not in seen:
+                        seen.add(entry.path)
+                        found.append((entry.stat().st_mtime, entry.path))
+                except OSError:
+                    pass
+    newest = heapq.nlargest(limit, found)
+    return [{"path": os.path.normpath(path), "name": os.path.basename(path),
+             "folder": os.path.basename(os.path.dirname(path)), "mtime": int(mtime)}
+            for mtime, path in newest]
+
+
+_thumbs = OrderedDict()  # type: OrderedDict  # (path, mtime) -> JPEG bytes of a recent output
+
+
+def output_thumb(folders, path):
+    path = _output_path(folders, path)
+    if path is None:
+        return None
+    key = (path, os.path.getmtime(path))
+    with _lock:
+        cached = _thumbs.get(key)
+    if cached is None:
+        with Image.open(path) as image:
+            cached = thumbnail_jpeg(image)
+        with _lock:
+            _thumbs[key] = cached
+            while len(_thumbs) > 300:
+                _thumbs.popitem(last=False)
+    return cached
+
+
+def answer_page_open(body, folders):
+    """Open an image of the folders the host saves into, for a comic page."""
+    path = _output_path(folders, body.get("path"))
+    if path is None:
+        return 404, {"error": "No such image in the outputs folder."}
+    try:
+        with Image.open(path) as opened:
+            info = opened.info
+            image = upright(opened)
+            image.load()
+            image.info.update(info)
+    except Exception as error:
+        return 400, {"error": "Could not read %s: %s" % (os.path.basename(path), error)}
+    session = new_session(image, os.path.basename(path), tray=True)
+    return 200, {"session": session["id"], "width": image.width, "height": image.height, "path": path}
 
 
 def answer_page_compose(body):
@@ -595,7 +728,7 @@ def answer_settings(body):
     return 200, {"ok": True}
 
 
-def answer_upload(data, name):
+def answer_upload(data, name, tray=False):
     if not data:
         return 400, {"error": "no image"}
     try:
@@ -606,7 +739,7 @@ def answer_upload(data, name):
     info = image.info
     image = upright(image)
     image.info.update(info)  # the generation text of a PNG is kept, whatever the turn did to the info
-    session = new_session(image, name)
+    session = new_session(image, name, tray)
     return 200, {"session": session["id"], "width": image.width, "height": image.height}
 
 
@@ -626,7 +759,7 @@ def answer_last(body):
     if body.get("known") == origin and get_session(str(body.get("session") or "")) is not None:
         return 200, {"same": True, "origin": origin}
     image = images[index]
-    session = new_session(image, "generation")
+    session = new_session(image, "generation", bool(body.get("tray")))
     return 200, {"session": session["id"], "width": image.width, "height": image.height, "origin": origin}
 
 
@@ -655,13 +788,15 @@ def answer_save(body, saver, tab):
     return 200, {"path": os.path.normpath(str(path))}
 
 
-def register(app, saver=None, outputs=None):
+def register(app, saver=None, outputs=None, folders=None):
     """Add the routes to the FastAPI app of an A1111-family host.
 
     saver(image, parameters, tab) saves an image the way the host saves its own and returns
     the file's path. Without one, images go into a "saved" folder beside this package.
     outputs: the host's output folder; pages are exported into its comic-pages folder.
+    folders(): the folders the host saves images into, for a page's Recent outputs (the outputs folder by default).
     """
+    image_folders = folders or (lambda: [outputs] if outputs else [])
     from fastapi import Request
     from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
     from starlette.concurrency import run_in_threadpool
@@ -692,8 +827,8 @@ def register(app, saver=None, outputs=None):
         return reply(await run_in_threadpool(answer_settings, await request.json()))
 
     @app.post("/comic_lettering/session")
-    async def upload(request: Request, name: str = ""):
-        return reply(answer_upload(await request.body(), name))
+    async def upload(request: Request, name: str = "", tray: str = ""):
+        return reply(answer_upload(await request.body(), name, tray == "1"))
 
     @app.post("/comic_lettering/session/last")
     async def last(request: Request):
@@ -725,8 +860,32 @@ def register(app, saver=None, outputs=None):
     async def page_export(request: Request):
         return reply(await run_in_threadpool(answer_page_export, await request.json(), outputs))
 
+    @app.get("/comic_lettering/page/recent")
+    async def page_recent():
+        listed = await run_in_threadpool(recent_outputs, image_folders())
+        return JSONResponse({"images": listed}, headers={"Cache-Control": "no-store"})
 
-def register_aiohttp(routes, saver=None, outputs=None):
+    @app.get("/comic_lettering/page/thumb")
+    async def page_thumb(path: str = ""):
+        data = await run_in_threadpool(output_thumb, image_folders(), path)
+        if data is None:
+            return reply((404, {"error": "no such image"}))
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
+
+    @app.post("/comic_lettering/page/open")
+    async def page_open(request: Request):
+        return reply(await run_in_threadpool(answer_page_open, await request.json(), image_folders()))
+
+    @app.get("/comic_lettering/thumb/{session_id}")
+    async def thumb(session_id: str):
+        session = get_session(session_id)
+        if session is None:
+            return reply((404, {"error": "unknown image"}))
+        data = await run_in_threadpool(session_thumb, session)
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
+
+
+def register_aiohttp(routes, saver=None, outputs=None, folders=None):
     """Add the same routes to an aiohttp route table: ComfyUI's PromptServer.instance.routes.
 
     The page's files are served from ui/dist by a route of their own, so they are not in the
@@ -738,6 +897,7 @@ def register_aiohttp(routes, saver=None, outputs=None):
     from aiohttp import web as aio
 
     static = "/comic_lettering/static"
+    image_folders = folders or (lambda: [outputs] if outputs else [])
     dist = os.path.realpath(os.path.join(BASE_DIR, "ui", "dist"))
 
     def reply(answer):
@@ -788,7 +948,7 @@ def register_aiohttp(routes, saver=None, outputs=None):
 
     @routes.post("/comic_lettering/session")
     async def upload(request):
-        return reply(answer_upload(await request.read(), request.query.get("name", "")))
+        return reply(answer_upload(await request.read(), request.query.get("name", ""), request.query.get("tray") == "1"))
 
     @routes.post("/comic_lettering/session/last")
     async def last(request):
@@ -819,3 +979,27 @@ def register_aiohttp(routes, saver=None, outputs=None):
     @routes.post("/comic_lettering/page/export")
     async def page_export(request):
         return reply(await threaded(answer_page_export, await body_of(request), outputs))
+
+    @routes.get("/comic_lettering/page/recent")
+    async def page_recent(request):
+        listed = await threaded(recent_outputs, image_folders())
+        return aio.json_response({"images": listed}, headers={"Cache-Control": "no-store"})
+
+    @routes.get("/comic_lettering/page/thumb")
+    async def page_thumb(request):
+        data = await threaded(output_thumb, image_folders(), request.query.get("path", ""))
+        if data is None:
+            return reply((404, {"error": "no such image"}))
+        return aio.Response(body=data, content_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
+
+    @routes.post("/comic_lettering/page/open")
+    async def page_open(request):
+        return reply(await threaded(answer_page_open, await body_of(request), image_folders()))
+
+    @routes.get("/comic_lettering/thumb/{session_id}")
+    async def thumb(request):
+        session = get_session(request.match_info["session_id"])
+        if session is None:
+            return reply((404, {"error": "unknown image"}))
+        data = await threaded(session_thumb, session)
+        return aio.Response(body=data, content_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})

@@ -47,8 +47,17 @@ def outputs_folder():
         return os.path.abspath(os.path.join(getattr(paths, "data_path", "."), "outputs"))
 
 
+def image_folders():
+    """The folders the host saves images into (its settings, which may change), and its outputs folder:
+    where a comic page's Recent outputs come from."""
+    opts = shared.opts
+    found = [getattr(opts, key, "") for key in ("outdir_samples", "outdir_txt2img_samples", "outdir_img2img_samples",
+                                                "outdir_extras_samples", "outdir_txt2img_grids", "outdir_img2img_grids")]
+    return [os.path.abspath(folder) for folder in found if folder] + [outputs_folder()]
+
+
 def register(_demo, app):
-    web.register(app, save_like_host, outputs_folder())
+    web.register(app, save_like_host, outputs_folder(), image_folders)
 
 
 script_callbacks.on_app_started(register)

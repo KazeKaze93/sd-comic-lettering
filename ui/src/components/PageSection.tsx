@@ -1,8 +1,131 @@
 import { useRef, useState } from 'react'
+import { api } from '../api'
 import { layoutRects, MAX_ZOOM, PAGE_PRESETS, readingOrder, TEMPLATES, UPSCALE_WARN, viewCrop } from '../pageLayout'
 import { useStore } from '../store'
-import type { LayoutNode, PageDoc } from '../types'
+import type { LayoutNode, PageDoc, PageImage } from '../types'
 import { Button, Icon, Label, Section, Select, Slider, Toggle } from './controls'
+import { OUTPUT_DRAG, TRAY_DRAG } from './PagePanels'
+
+const THUMB = 'relative aspect-square overflow-hidden rounded border bg-cl-raised'
+
+/** The images put aside for the page: a click puts one into the picked panel (or the first empty
+ * one), a drag puts it into the panel it is dropped on. Below them, the newest images of the outputs folder. */
+function Images() {
+  const tray = useStore((state) => state.page.tray)
+  const panels = useStore((state) => state.page.panels)
+  const recent = useStore((state) => state.recent)
+  const embedded = useStore((state) => state.embedded)
+  const hasGallery = useStore((state) => (state.hostImage?.count ?? 0) > 0)
+  const store = useStore.getState()
+  const files = useRef<HTMLInputElement>(null)
+  const [showRecent, setShowRecent] = useState(false)
+  const used = new Set(Object.values(panels).map((fill) => fill.session))
+  return (
+    <>
+      <div className="mt-1 text-[11px] uppercase tracking-wide text-cl-muted">Images</div>
+      <div className="flex flex-wrap gap-1.5">
+        <Button onClick={() => files.current?.click()} title="Add image files; the first goes into the picked panel, the next ones into the empty panels">
+          Add files…
+        </Button>
+        {embedded && (
+          <Button disabled={!hasGallery} onClick={() => void store.addGallery()} title="Every image of the last generation in txt2img or img2img">
+            From the gallery
+          </Button>
+        )}
+        <Button
+          active={showRecent}
+          onClick={() => {
+            if (!showRecent) void store.loadRecent()
+            setShowRecent(!showRecent)
+          }}
+          title="The newest images of the outputs folder"
+        >
+          Recent outputs
+        </Button>
+        <input
+          ref={files}
+          type="file"
+          accept="image/*"
+          multiple
+          className="hidden"
+          onChange={(event) => {
+            const chosen = Array.from(event.target.files ?? [])
+            if (chosen.length) void store.addFiles(chosen)
+            event.target.value = ''
+          }}
+        />
+      </div>
+      {tray.length > 0 ? (
+        <div className="grid grid-cols-4 gap-1.5">
+          {tray.map((image: PageImage) => (
+            <div key={image.session} className="group relative">
+              <button
+                type="button"
+                draggable
+                title={`${image.name}, ${image.width} × ${image.height}. Click: into the picked panel. Drag: onto a panel.`}
+                onDragStart={(event) => {
+                  event.dataTransfer.setData(TRAY_DRAG, JSON.stringify(image))
+                  event.dataTransfer.effectAllowed = 'copy'
+                }}
+                onClick={() => store.putImage(image)}
+                className={`${THUMB} w-full ${used.has(image.session) ? 'border-cl-accent' : 'border-cl-border hover:border-cl-muted'}`}
+              >
+                <img src={api.thumbUrl(image)} alt={image.name} draggable={false} className="h-full w-full object-cover" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Remove ${image.name} from Images`}
+                title="Remove from Images (panels keep it)"
+                onClick={() => store.removeFromTray(image.session)}
+                className="absolute right-0.5 top-0.5 hidden h-4 w-4 items-center justify-center rounded-full bg-cl-bg/80 text-[11px] leading-none text-cl-text group-hover:flex"
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[11px] leading-snug text-cl-muted">
+          Images you add stay here for this page. Put one into a panel with a click, or drag it onto a panel.
+        </p>
+      )}
+      {showRecent && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between">
+            <Label>Recent outputs: click to use, or drag onto a panel</Label>
+            <Button variant="quiet" onClick={() => void store.loadRecent()} title="Look for new images">
+              Refresh
+            </Button>
+          </div>
+          {recent === null ? (
+            <p className="text-[11px] text-cl-muted">Looking…</p>
+          ) : recent.length === 0 ? (
+            <p className="text-[11px] text-cl-muted">No images in the outputs folder yet.</p>
+          ) : (
+            <div className="grid max-h-64 grid-cols-4 gap-1.5 overflow-y-auto pr-1">
+              {recent.map((entry) => (
+                <button
+                  key={entry.path}
+                  type="button"
+                  draggable
+                  title={`${entry.folder}/${entry.name}`}
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData(OUTPUT_DRAG, entry.path)
+                    event.dataTransfer.effectAllowed = 'copy'
+                  }}
+                  onClick={() => void store.openRecent(entry.path)}
+                  className={`${THUMB} border-cl-border hover:border-cl-muted`}
+                >
+                  <img src={api.outputThumbUrl(entry.path)} alt={entry.name} loading="lazy" draggable={false} className="h-full w-full object-cover" />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
 
 /** A template drawn small: its panels as boxes on a page. */
 function TemplateIcon({ layout }: { layout: LayoutNode }) {
@@ -151,6 +274,9 @@ export function PageSection() {
           </button>
         ))}
       </div>
+
+      {/* Above the picked panel's buttons, which come and go: the images stay where they are. */}
+      <Images />
 
       <div className="mt-1 text-[11px] uppercase tracking-wide text-cl-muted">{picked ? `Panel ${number}` : 'Panel'}</div>
       {!picked && <p className="text-[11px] leading-snug text-cl-muted">Click a panel on the page to pick it. Drag its image to move it, use the wheel to zoom, drag a gutter to resize.</p>}

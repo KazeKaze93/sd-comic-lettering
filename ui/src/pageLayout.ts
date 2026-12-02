@@ -168,21 +168,22 @@ export function splitPanel(root: LayoutNode, id: string, axis: 'rows' | 'cols'):
   return { layout: replaceAt(root, path, { split: axis, sizes: [1, 1], children: [leaf(id), leaf(added)] }), added }
 }
 
-/** Join a panel with the panel next to it in its split (the next one, else the one before).
- * Returns the id that went, or why it cannot be done. */
-export function mergePanel(root: LayoutNode, id: string): { layout: LayoutNode; removed: string } | { error: string } {
+/** Join a panel with what is next to it in its split: a single panel next to it first (the next
+ * one, else the one before); if both neighbours are cut further, the whole next part (else the one
+ * before), all its panels taken in. Returns the ids that went, or why it cannot be done. */
+export function mergePanel(root: LayoutNode, id: string): { layout: LayoutNode; removed: string[] } | { error: string } {
   const path = pathOf(root, id)
   if (!path || !path.length) return { error: 'One panel fills the page: there is nothing to join it with.' }
   const parentPath = path.slice(0, -1)
   const parent = nodeAt(root, parentPath)
   if (isLeaf(parent)) return { error: 'Nothing to join.' }
   const index = path[path.length - 1]
-  const other = [index + 1, index - 1].find((candidate) => {
+  const single = [index + 1, index - 1].find((candidate) => {
     const sibling = parent.children[candidate]
     return sibling !== undefined && isLeaf(sibling)
   })
-  if (other === undefined) return { error: 'The panels next to this one are cut further: join those first.' }
-  const removed = (parent.children[other] as { panel: string }).panel
+  const other = single ?? (index + 1 < parent.children.length ? index + 1 : index - 1)
+  const removed = panelIds(parent.children[other])
   const sizes = parent.sizes.filter((_, at) => at !== other)
   const children = parent.children.filter((_, at) => at !== other)
   sizes[children.findIndex((child) => isLeaf(child) && child.panel === id)] += parent.sizes[other]

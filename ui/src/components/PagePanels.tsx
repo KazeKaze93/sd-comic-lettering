@@ -2,7 +2,12 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { api } from '../api'
 import { dragGutter, layoutRects, MAX_ZOOM, readingOrder, UPSCALE_WARN, viewCrop, type Gutter, type Rect } from '../pageLayout'
 import { useStore } from '../store'
-import type { LayoutNode, PanelFill, Slot } from '../types'
+import type { LayoutNode, PageImage, PanelFill, Slot } from '../types'
+
+/** What an image dragged from Images carries. */
+export const TRAY_DRAG = 'application/x-comic-lettering-image'
+/** What an image dragged from Recent outputs carries: its path in the outputs folder. */
+export const OUTPUT_DRAG = 'application/x-comic-lettering-output'
 
 type View = Pick<PanelFill, 'cx' | 'cy' | 'zoom'>
 
@@ -24,7 +29,7 @@ function upscaleOf(fill: PanelFill, rect: Rect, view: View) {
 /** One panel: a click picks it, a drag moves its image, the wheel zooms it, an image file dropped on it fills it. */
 function PanelBox({ id, number, rect, fill, scale, picked }: { id: string; number: number; rect: Rect; fill: PanelFill | undefined; scale: number; picked: boolean }) {
   const revision = useStore((state) => state.slots.page?.revision ?? 0)
-  const { pickPanel, setPanelView, fillPanelFile } = useStore.getState()
+  const { pickPanel, setPanelView } = useStore.getState()
   // What a drag or the wheel shows at once, before the page is built again.
   const [draft, setDraft] = useState<View | null>(null)
   const [over, setOver] = useState(false)
@@ -144,8 +149,19 @@ function PanelBox({ id, number, rect, fill, scale, picked }: { id: string; numbe
         event.preventDefault()
         event.stopPropagation()
         setOver(false)
-        const file = event.dataTransfer.files[0]
-        if (file && file.type.startsWith('image/')) void fillPanelFile(id, file, file.name)
+        // An image dragged from Images, or files: the first into this panel, the next ones into the empty panels after it.
+        const kept = event.dataTransfer.getData(TRAY_DRAG)
+        if (kept) {
+          useStore.getState().putImage(JSON.parse(kept) as PageImage, id)
+          return
+        }
+        const output = event.dataTransfer.getData(OUTPUT_DRAG)
+        if (output) {
+          void useStore.getState().openRecent(output, id)
+          return
+        }
+        const files = Array.from(event.dataTransfer.files)
+        if (files.length) void useStore.getState().addFiles(files, id)
       }}
     >
       {preview}

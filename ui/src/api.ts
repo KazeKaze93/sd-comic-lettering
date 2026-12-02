@@ -1,4 +1,4 @@
-import type { Options, PageDoc, PageResult, Pin, Region, RenderResult, Settings } from './types'
+import type { Options, PageDoc, PageImage, PageResult, Pin, Region, RecentImage, RenderResult, Settings } from './types'
 
 const BASE = '/comic_lettering'
 
@@ -35,14 +35,14 @@ export const api = {
   options: () => fetch(`${BASE}/options`).then((response) => unwrap<Options>(response)),
 
   /** Hand an image file to the server to letter. */
-  upload: (file: Blob, name: string) =>
-    fetch(`${BASE}/session?name=${encodeURIComponent(name)}`, { method: 'POST', body: file }).then((response) =>
+  upload: (file: Blob, name: string, tray = false) =>
+    fetch(`${BASE}/session?name=${encodeURIComponent(name)}${tray ? '&tray=1' : ''}`, { method: 'POST', body: file }).then((response) =>
       unwrap<NewSession>(response),
     ),
 
   /** The clean copy of an image of the last generation, by its place in the host gallery. */
-  lastGeneration: (tab: string, index: number, count: number, known?: string, session?: string) =>
-    post<NewSession | { same: true }>('/session/last', { tab, index, count, known, session }),
+  lastGeneration: (tab: string, index: number, count: number, known?: string, session?: string, tray = false) =>
+    post<NewSession | { same: true }>('/session/last', { tab, index, count, known, session, tray }),
 
   render: (
     session: string,
@@ -63,7 +63,15 @@ export const api = {
     post<PageResult>('/page/compose', {
       session,
       page: { size: page.size, margin: page.margin, gutter: page.gutter, border: page.border, background: page.background, layout: page.layout, panels: page.panels },
+      keep: page.tray.map((image) => image.session),
     }),
+
+  /** The newest images of the host's outputs folder. */
+  recentOutputs: () => fetch(`${BASE}/page/recent`).then((response) => unwrap<{ images: RecentImage[] }>(response)),
+  outputThumbUrl: (path: string) => `${BASE}/page/thumb?path=${encodeURIComponent(path)}`,
+  /** Open an image of the outputs folder for a comic page. */
+  openOutput: (path: string) => post<NewSession & { path: string }>('/page/open', { path }),
+  thumbUrl: (image: PageImage) => `${BASE}/thumb/${image.session}`,
 
   /** Write the page into the host's outputs: comic-pages/<project>/page_NN.png. */
   exportPage: (session: string, project: string, number: number, debug: boolean) =>

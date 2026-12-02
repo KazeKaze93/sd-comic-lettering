@@ -122,13 +122,21 @@ export type SectionId = 'page' | 'bubbles' | 'caption' | 'sfx' | 'areas' | 'all'
  * columns (side by side), with a weight for each part. The parts always fill the split. */
 export type LayoutNode = { panel: string } | { split: 'rows' | 'cols'; sizes: number[]; children: LayoutNode[] }
 
-/** The image a panel shows, and which part of it: the middle in source pixels and a zoom, 1
- * being the largest crop of the panel's shape. Left out, the middle of the image at zoom 1. */
-export interface PanelFill {
+/** An image the server holds for a comic page. */
+export interface PageImage {
   session: string
   width: number
   height: number
   name: string
+  /** A file of the outputs folder, relative to it: it can be opened again after a restart. */
+  path?: string
+  /** Which image of which generation, for one taken from the host's gallery. */
+  origin?: string
+}
+
+/** The image a panel shows, and which part of it: the middle in source pixels and a zoom, 1
+ * being the largest crop of the panel's shape. Left out, the middle of the image at zoom 1. */
+export interface PanelFill extends PageImage {
   cx?: number
   cy?: number
   zoom?: number
@@ -147,6 +155,16 @@ export interface PageDoc {
   number: number
   /** Export the grid, the crops and report.json too, into a _debug folder. */
   debug: boolean
+  /** Images put aside for the page, to put into its panels. */
+  tray: PageImage[]
+}
+
+/** An image of the host's outputs folder, newest first. */
+export interface RecentImage {
+  path: string
+  name: string
+  folder: string
+  mtime: number
 }
 
 /** What the server made of one panel of the page. */
@@ -166,6 +184,8 @@ export interface PageResult {
   revision: number
   panels: PanelInfo[]
   missing: string[]
+  /** Images of the tray the server no longer has. */
+  gone: string[]
   warnings: string[]
 }
 

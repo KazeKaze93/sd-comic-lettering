@@ -343,7 +343,9 @@ The editor's Comic page mode keeps its layout as a tree: a leaf is `{"panel": id
 | `compose_panels(size, panels, ...)` | The page without text, and per panel its crop, upscale and a warning above `UPSCALE_WARN`. |
 | `page_debug(size, panels)` | The numbered grid and the crops drawn on each source. |
 
-The server (`web.py`) keeps the page as an ordinary session, so the editor letters it like any image: `POST /comic_lettering/page/compose` builds it (the same session again replaces its picture), `POST /comic_lettering/page/export` writes `<outputs>/comic-pages/<project>/page_NN.png`, plus `_debug/` with `debug: true`. The outputs folder is the host's: A1111's `outputs/`, ComfyUI's output directory. A page and the images its panels show are never dropped from memory while the page uses them.
+The server (`web.py`) keeps the page as an ordinary session, so the editor letters it like any image: `POST /comic_lettering/page/compose` builds it (the same session again replaces its picture), `POST /comic_lettering/page/export` writes `<outputs>/comic-pages/<project>/page_NN.png`, plus `_debug/` with `debug: true`. The outputs folder is the host's: A1111's `outputs/`, ComfyUI's output directory. A page and the images its panels show are never dropped from memory while the page uses them; images put aside for a page (`tray=1` on upload, `tray: true` on `/session/last`, every image opened from the outputs, and the `keep` list of a compose) stay too, the newest `MAX_TRAY`.
+
+`GET /comic_lettering/page/recent` lists the newest images (`.png`, `.jpg`, `.webp`) of the folders the host saves into, three folders deep, without `comic-pages`: on A1111 the `outdir_*` settings and `outputs/`, on ComfyUI the output directory. `GET /page/thumb?path=` and `POST /page/open {path}` take an absolute path inside one of those folders; links inside them are allowed (an outputs subfolder is often a junction to another drive), a path that climbs out with `..` is not. `GET /comic_lettering/thumb/<session>` is a small JPEG of a session's image.
 
 ## Page composer
 
