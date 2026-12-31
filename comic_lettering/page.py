@@ -737,7 +737,11 @@ def page_debug(size, panels):
 def _source(spec, name):
     # type: (Dict, str) -> str
     """A source image: an absolute path, or one beside the spec, or in the folder above it
-    (a spec kept in a subfolder of the images)."""
+    (a spec kept in a subfolder of the images). A spec may come from anybody: one that lies on this
+    computer does not send it to a network folder."""
+    network = ("\\\\", "//")
+    if name.startswith(network) and not str(spec.get("base_dir") or "").startswith(network):
+        raise SpecError("the image %s is on the network; copy it beside the spec" % name)
     if os.path.isabs(name):
         return name
     base = spec.get("base_dir") or ""
