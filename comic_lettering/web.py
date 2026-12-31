@@ -3,6 +3,7 @@ the React page (ui/) talks to. The core does not import this module; only the ho
 """
 import base64
 import datetime
+import hashlib
 import io
 import json
 import math
@@ -22,6 +23,7 @@ from .core import PLACEMENTS, arrange, draw, has_alpha, upright
 from .fonts import font_names, list_fonts
 from .render import BUBBLE_SHAPES, BUBBLE_THEMES, EXTRAS, MOODS, PALETTES, TAILS, Style, parse_color, symbol_tile
 from .render import SYMBOLS as MARK_SHAPES
+from . import access
 from . import page as pages
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -525,19 +527,37 @@ def _roots(folders):
             if not any(other != folder and folder.startswith(other + os.sep) for other in found)]
 
 
+def _handle_root(root):
+    return hashlib.sha1(os.path.normcase(root).encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def output_handle(folders, path):
+    """What the page calls an image of the image folders by: a mark of the folder and the way from
+    it, so that the page is not told where on the disk the folder is. A path outside stays as it is."""
+    path = os.path.normpath(os.path.abspath(path))
+    for root in _roots(folders):
+        if path.startswith(root + os.sep):
+            return "%s/%s" % (_handle_root(root), path[len(root) + 1:].replace(os.sep, "/"))
+    return path
+
+
 def _output_path(folders, path):
-    """The image file a path names, if it is inside one of the image folders; None otherwise.
+    """The image file a path or a handle (output_handle) names, if it is inside one of the image
+    folders; None otherwise. The disk is not touched for a path outside: on Windows a look at a
+    network path already signs in there.
 
     Links are not followed for the check (an outputs subfolder is often a link to another drive),
     but a path that climbs out with .. is refused."""
     if not path:
         return None
-    path = os.path.normpath(os.path.abspath(str(path)))
-    if not path.lower().endswith(IMAGE_TYPES) or not os.path.isfile(path):
+    path = str(path)
+    roots = _roots(folders)
+    mark, _, inner = path.partition("/")
+    base = next((root for root in roots if inner and _handle_root(root) == mark), None)
+    path = os.path.normpath(os.path.join(base, inner) if base else os.path.abspath(path))
+    if not path.lower().endswith(IMAGE_TYPES) or not any(path.startswith(root + os.sep) for root in roots):
         return None
-    if not any(path.startswith(root + os.sep) for root in _roots(folders)):
-        return None
-    return path
+    return path if os.path.isfile(path) else None
 
 
 def recent_outputs(folders, limit=60):
@@ -605,7 +625,8 @@ def answer_page_open(body, folders):
     except Exception as error:
         return 400, {"error": "Could not read %s: %s" % (os.path.basename(path), error)}
     session = new_session(image, os.path.basename(path), tray=True)
-    return 200, {"session": session["id"], "width": image.width, "height": image.height, "path": path}
+    return 200, {"session": session["id"], "width": image.width, "height": image.height,
+                 "path": output_handle(folders, path)}
 
 
 def _region_box(region):
@@ -810,8 +831,6 @@ def _edit_folder(root, project):
 def save_edit(root, project, number, doc, lettering):
     """Keep what the editor needs to open a page again: <project>/_edit/page_NN.json, and the
     images of its panels as files beside it (sources/), so it opens after a restart too."""
-    import hashlib
-
     folder = _edit_folder(root, project)
     sources = os.path.join(folder, "sources")
     os.makedirs(sources, exist_ok=True)
@@ -897,6 +916,9 @@ def answer_page_load(body, root):
                      "warnings": ["panel %s: its image file is missing" % ident for ident in missing]}
     except Exception as error:
         return 500, {"error": "Could not open the saved page: %s" % error}
+
+
+NOT_HERE = (403, {"error": "Spec files can be read only from the page opened on the computer the WebUI runs on."})
 
 
 def answer_page_specs(folder):
@@ -1068,40 +1090,51 @@ def register(app, saver=None, outputs=None, folders=None):
     from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
     from starlette.concurrency import run_in_threadpool
 
-    def reply(answer):
-        return JSONResponse(answer[1], status_code=answer[0])
+    routes = access.guarded(app)
 
-    @app.get("/comic_lettering/ui")
+    def here(request):
+        return access.from_here(request.client.host if request.client else "", request.headers)
+
+    def handled(answer):
+        for image in answer[1].get("tray") or []:
+            image["path"] = output_handle(image_folders(), image["path"])
+        return answer
+
+    def reply(answer, request=None):
+        told = answer[1] if request is None or here(request) else access.bare(answer[1])
+        return JSONResponse(told, status_code=answer[0])
+
+    @routes.get("/comic_lettering/ui")
     async def page():
         try:
             return HTMLResponse(ui_html(), headers={"Cache-Control": "no-store"})
         except (IOError, OSError):
             return HTMLResponse(MISSING_PAGE, status_code=500)
 
-    @app.get("/comic_lettering/options")
+    @routes.get("/comic_lettering/options")
     async def options():
         return JSONResponse(await run_in_threadpool(options_payload), headers={"Cache-Control": "no-store"})
 
-    @app.get("/comic_lettering/font")
+    @routes.get("/comic_lettering/font")
     async def font(name: str = ""):
         path = list_fonts().get(name)
         if not path or not os.path.isfile(path):
             return reply((404, {"error": "unknown font"}))
         return FileResponse(path, headers={"Cache-Control": "max-age=86400"})
 
-    @app.post("/comic_lettering/settings")
+    @routes.post("/comic_lettering/settings")
     async def settings(request: Request):
-        return reply(await run_in_threadpool(answer_settings, await request.json()))
+        return reply(await run_in_threadpool(answer_settings, await request.json()), request)
 
-    @app.post("/comic_lettering/session")
+    @routes.post("/comic_lettering/session")
     async def upload(request: Request, name: str = "", tray: str = ""):
         return reply(answer_upload(await request.body(), name, tray == "1"))
 
-    @app.post("/comic_lettering/session/last")
+    @routes.post("/comic_lettering/session/last")
     async def last(request: Request):
         return reply(answer_last(await request.json()))
 
-    @app.get("/comic_lettering/image/{session_id}/{which}")
+    @routes.get("/comic_lettering/image/{session_id}/{which}")
     async def image_bytes(session_id: str, which: str):
         session = get_session(session_id)
         if session is None or which not in ("original", "result"):
@@ -1109,68 +1142,69 @@ def register(app, saver=None, outputs=None, folders=None):
         data = await run_in_threadpool(session_png, session, which)
         return Response(data, media_type="image/png", headers={"Cache-Control": "no-store"})
 
-    @app.post("/comic_lettering/render")
+    @routes.post("/comic_lettering/render")
     async def render(request: Request):
         return reply(await run_in_threadpool(answer_render, await request.json()))
 
-    @app.post("/comic_lettering/save")
+    @routes.post("/comic_lettering/save")
     async def save(request: Request):
         body = await request.json()
         tab = "img2img" if body.get("tab") == "img2img" else "txt2img"
-        return reply(await run_in_threadpool(answer_save, body, saver, tab))
+        return reply(await run_in_threadpool(answer_save, body, saver, tab), request)
 
-    @app.post("/comic_lettering/page/compose")
+    @routes.post("/comic_lettering/page/compose")
     async def page_compose(request: Request):
         return reply(await run_in_threadpool(answer_page_compose, await request.json()))
 
-    @app.post("/comic_lettering/page/place")
+    @routes.post("/comic_lettering/page/place")
     async def page_place(request: Request):
         return reply(await run_in_threadpool(answer_page_place, await request.json()))
 
-    @app.post("/comic_lettering/page/export")
+    @routes.post("/comic_lettering/page/export")
     async def page_export(request: Request):
-        return reply(await run_in_threadpool(answer_page_export, await request.json(), outputs))
+        return reply(await run_in_threadpool(answer_page_export, await request.json(), outputs), request)
 
-    @app.get("/comic_lettering/page/saved")
+    @routes.get("/comic_lettering/page/saved")
     async def page_saved():
         listed = await run_in_threadpool(saved_pages, outputs)
         return JSONResponse({"pages": listed}, headers={"Cache-Control": "no-store"})
 
-    @app.post("/comic_lettering/page/load")
+    @routes.post("/comic_lettering/page/load")
     async def page_load(request: Request):
-        return reply(await run_in_threadpool(answer_page_load, await request.json(), outputs))
+        return reply(handled(await run_in_threadpool(answer_page_load, await request.json(), outputs)))
 
-    @app.get("/comic_lettering/page/specs")
-    async def page_specs(folder: str = ""):
-        return reply(await run_in_threadpool(answer_page_specs, folder))
+    @routes.get("/comic_lettering/page/specs")
+    async def page_specs(request: Request, folder: str = ""):
+        return reply(NOT_HERE if not here(request) else await run_in_threadpool(answer_page_specs, folder))
 
-    @app.post("/comic_lettering/page/import")
+    @routes.post("/comic_lettering/page/import")
     async def page_import(request: Request):
-        return reply(await run_in_threadpool(answer_page_import, await request.json()))
+        return reply(NOT_HERE if not here(request) else await run_in_threadpool(answer_page_import, await request.json()))
 
-    @app.get("/comic_lettering/page/recent")
+    @routes.get("/comic_lettering/page/recent")
     async def page_recent():
         listed = await run_in_threadpool(recent_outputs, image_folders())
-        return JSONResponse({"images": listed}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"images": [dict(image, path=output_handle(image_folders(), image["path"])) for image in listed]}, headers={"Cache-Control": "no-store"})
 
-    @app.get("/comic_lettering/page/thumb")
+    @routes.get("/comic_lettering/page/thumb")
     async def page_thumb(path: str = ""):
         data = await run_in_threadpool(output_thumb, image_folders(), path)
         if data is None:
             return reply((404, {"error": "no such image"}))
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
 
-    @app.post("/comic_lettering/page/open")
+    @routes.post("/comic_lettering/page/open")
     async def page_open(request: Request):
         return reply(await run_in_threadpool(answer_page_open, await request.json(), image_folders()))
 
-    @app.get("/comic_lettering/thumb/{session_id}")
+    @routes.get("/comic_lettering/thumb/{session_id}")
     async def thumb(session_id: str):
         session = get_session(session_id)
         if session is None:
             return reply((404, {"error": "unknown image"}))
         data = await run_in_threadpool(session_thumb, session)
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
+    app.include_router(routes)
 
 
 def register_aiohttp(routes, saver=None, outputs=None, folders=None):
@@ -1188,8 +1222,17 @@ def register_aiohttp(routes, saver=None, outputs=None, folders=None):
     image_folders = folders or (lambda: [outputs] if outputs else [])
     dist = os.path.realpath(os.path.join(BASE_DIR, "ui", "dist"))
 
-    def reply(answer):
-        return aio.json_response(answer[1], status=answer[0])
+    def here(request):
+        return access.from_here(request.remote, request.headers)
+
+    def handled(answer):
+        for image in answer[1].get("tray") or []:
+            image["path"] = output_handle(image_folders(), image["path"])
+        return answer
+
+    def reply(answer, request=None):
+        told = answer[1] if request is None or here(request) else access.bare(answer[1])
+        return aio.json_response(told, status=answer[0])
 
     async def threaded(function, *args):
         return await asyncio.get_running_loop().run_in_executor(None, function, *args)
@@ -1232,7 +1275,7 @@ def register_aiohttp(routes, saver=None, outputs=None, folders=None):
 
     @routes.post("/comic_lettering/settings")
     async def settings(request):
-        return reply(await threaded(answer_settings, await body_of(request)))
+        return reply(await threaded(answer_settings, await body_of(request)), request)
 
     @routes.post("/comic_lettering/session")
     async def upload(request):
@@ -1258,7 +1301,7 @@ def register_aiohttp(routes, saver=None, outputs=None, folders=None):
     @routes.post("/comic_lettering/save")
     async def save(request):
         body = await body_of(request)
-        return reply(await threaded(answer_save, body, saver, str(body.get("tab") or "")))
+        return reply(await threaded(answer_save, body, saver, str(body.get("tab") or "")), request)
 
     @routes.post("/comic_lettering/page/compose")
     async def page_compose(request):
@@ -1270,7 +1313,7 @@ def register_aiohttp(routes, saver=None, outputs=None, folders=None):
 
     @routes.post("/comic_lettering/page/export")
     async def page_export(request):
-        return reply(await threaded(answer_page_export, await body_of(request), outputs))
+        return reply(await threaded(answer_page_export, await body_of(request), outputs), request)
 
     @routes.get("/comic_lettering/page/saved")
     async def page_saved(request):
@@ -1279,20 +1322,20 @@ def register_aiohttp(routes, saver=None, outputs=None, folders=None):
 
     @routes.post("/comic_lettering/page/load")
     async def page_load(request):
-        return reply(await threaded(answer_page_load, await body_of(request), outputs))
+        return reply(handled(await threaded(answer_page_load, await body_of(request), outputs)))
 
     @routes.get("/comic_lettering/page/specs")
     async def page_specs(request):
-        return reply(await threaded(answer_page_specs, request.query.get("folder", "")))
+        return reply(NOT_HERE if not here(request) else await threaded(answer_page_specs, request.query.get("folder", "")))
 
     @routes.post("/comic_lettering/page/import")
     async def page_import(request):
-        return reply(await threaded(answer_page_import, await body_of(request)))
+        return reply(NOT_HERE if not here(request) else await threaded(answer_page_import, await body_of(request)))
 
     @routes.get("/comic_lettering/page/recent")
     async def page_recent(request):
         listed = await threaded(recent_outputs, image_folders())
-        return aio.json_response({"images": listed}, headers={"Cache-Control": "no-store"})
+        return aio.json_response({"images": [dict(image, path=output_handle(image_folders(), image["path"])) for image in listed]}, headers={"Cache-Control": "no-store"})
 
     @routes.get("/comic_lettering/page/thumb")
     async def page_thumb(request):

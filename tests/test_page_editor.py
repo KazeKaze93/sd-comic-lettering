@@ -251,7 +251,7 @@ def test_an_output_opens_as_a_tray_image_and_nothing_outside_the_folders_does(tm
     inside = write_png(folder / "txt2img-images" / "a.png", (10, 20, 30), (50, 70))
     outside = write_png(tmp_path / "outside.png", (0, 0, 0))
     status, body = web.answer_page_open({"path": str(inside)}, [str(folder)])
-    assert status == 200 and (body["width"], body["height"]) == (50, 70) and body["path"] == str(inside)
+    assert status == 200 and (body["width"], body["height"]) == (50, 70) and body["path"].endswith("/txt2img-images/a.png")
     session = web.get_session(body["session"])
     assert session["tray"] and session["name"] == "a.png"
     climbing = str(folder / "txt2img-images" / ".." / ".." / "outside.png")
